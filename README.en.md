@@ -204,3 +204,7 @@ To test against the controller as well, start all the virtual devices fresh and 
 ```bash
 ALFREDO_LIVE_MATTER_URL=ws://127.0.0.1:5580/ws ALFREDO_LIVE_SENSOR_URL=http://127.0.0.1:5581 go test -run TestLive ./internal/matterjs/
 ```
+
+## License
+
+[Apache License 2.0](LICENSE)

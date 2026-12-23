@@ -1,0 +1,136 @@
+package httpapi
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/zzzinho/alfredo/internal/home"
+)
+
+func TestHomeErrors(t *testing.T) {
+	tests := []struct {
+		name    string
+		err     error
+		status  int
+		message string
+	}{
+		{"값이 틀리면 이유를 그대로 보여 준다", fmt.Errorf("%w: 밝기는 1~100 입니다", home.ErrInvalid), 400, "값이 올바르지 않습니다: 밝기는 1~100 입니다"},
+		{"없는 기기", home.ErrNotFound, 404, home.ErrNotFound.Error()},
+		{"겹치는 이름", home.ErrNameTaken, 409, home.ErrNameTaken.Error()},
+		{"할 수 없는 조작", home.ErrUnsupported, 422, home.ErrUnsupported.Error()},
+		{"거부한 기기의 내부 원문은 숨긴다", fmt.Errorf("%w: cluster status 0x87", home.ErrRejected), 502, home.ErrRejected.Error()},
+		{"꺼진 기기", home.ErrOffline, 503, home.ErrOffline.Error()},
+		{"끊긴 컨트롤러", home.ErrControllerDown, 503, home.ErrControllerDown.Error()},
+		{"늦은 기기", home.ErrTimeout, 504, home.ErrTimeout.Error()},
+		{"모르는 오류의 원문은 숨긴다", errors.New("open /data/x: permission denied"), 500, "서버에서 문제가 생겼습니다. 잠시 뒤 다시 시도해 주세요"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fake := newFakeHome()
+			fake.err = tt.err
+			h := newHandler(t, fake)
+			w := do(h, "POST", "/api/devices/1-1/command", `{"action":"on"}`, login(t, h))
+			checkResponse(t, w, tt.status, `{"ok":false,"message":"`+tt.message+`"}`)
+		})
+	}
+}
+
+func TestRejectedRequests(t *testing.T) {
+	const command = "/api/devices/1-1/command"
+	tests := []struct {
+		name, method, target, body, header string
+		status                             int
+		message                            string
+	}{
+		{"없는 API 경로", "GET", "/api/nope", "", "", 404, "없는 API 경로입니다"},
+		{"받지 않는 메서드", "PUT", "/api/devices", "", "", 405, "이 경로에서 받지 않는 메서드입니다"},
+		{"정적 경로에 POST", "POST", "/", "", "", 405, "이 경로에서 받지 않는 메서드입니다"},
+		{"없는 정적 파일", "GET", "/nope.js", "", "", 404, "없는 페이지입니다"},
+		{"폴더 목록은 보여 주지 않는다", "GET", "/css/", "", "", 404, "없는 페이지입니다"},
+		{"JSON 이 아닌 본문", "POST", command, `action=on`, "", 400, "요청 형식이 올바르지 않습니다"},
+		{"JSON 뒤에 붙은 글자", "POST", command, `{"action":"on"} x`, "", 400, "요청 형식이 올바르지 않습니다"},
+		{"64KB 를 넘는 본문", "POST", command, `{"action":"` + strings.Repeat("a", 64<<10) + `"}`, "", 413, "요청이 너무 큽니다"},
+		{"숫자가 아닌 노드", "DELETE", "/api/nodes/abc", "", "", 400, "node_id 는 숫자여야 합니다"},
+		{"빈 페어링 코드", "POST", "/api/commissions", `{}`, "", 400, "페어링 코드를 넣어 주세요"},
+		{"다른 출처의 요청", "POST", command, `{"action":"on"}`, "Origin: http://evil.example", 403, "다른 사이트에서 보낸 요청은 받지 않습니다"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newHandler(t, newFakeHome())
+			w := do(h, tt.method, tt.target, tt.body, login(t, h), tt.header)
+			checkResponse(t, w, tt.status, `{"ok":false,"message":"`+tt.message+`"}`)
+		})
+	}
+}
+
+func TestStaticFiles(t *testing.T) {
+	tests := []struct{ name, target, contentType string }{
+		{"첫 화면", "/", "text/html; charset=utf-8"},
+		{"단축어 파일은 내려받게 한다", "/alfredo.shortcut", "application/octet-stream"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := do(newHandler(t, newFakeHome()), "GET", tt.target, "")
+			csp := w.Header().Get("Content-Security-Policy")
+			if w.Code != 200 || w.Header().Get("Content-Type") != tt.contentType ||
+				w.Header().Get("X-Content-Type-Options") != "nosniff" ||
+				!strings.Contains(csp, "default-src 'self'") || strings.Contains(csp, "unsafe-inline") {
+				t.Errorf("응답 = %d %v", w.Code, w.Header())
+			}
+		})
+	}
+}
+
+func TestDeviceRequests(t *testing.T) {
+	fake := newFakeHome()
+	h := newHandler(t, fake)
+	cookie := login(t, h)
+
+	checkResponse(t, do(h, "POST", "/api/devices/1-1/command", `{"action":"set_brightness","value":40}`, cookie), 200, `{"ok":true}`)
+	if want := `1-1 {"action":"set_brightness","value":40}`; len(fake.executed) != 1 || fake.executed[0] != want {
+		t.Errorf("기기가 받은 명령 = %q, 원하는 값 = %q", fake.executed, want)
+	}
+	var renamed home.Device
+	decode(t, do(h, "PATCH", "/api/devices/1-1", `{"name":"침실 조명"}`, cookie).Body, &renamed)
+	if renamed.ID != "1-1" || renamed.Name != "침실 조명" {
+		t.Errorf("바꾼 기기 = %+v", renamed)
+	}
+	var snap home.Snapshot
+	decode(t, do(h, "GET", "/api/devices", "", cookie).Body, &snap)
+	if len(snap.Devices) != 2 || !snap.Controller.Connected {
+		t.Errorf("스냅샷 = %+v", snap)
+	}
+}
+
+func TestCommandTimeout(t *testing.T) {
+	tests := []struct {
+		name, target, body string
+		want               time.Duration
+	}{
+		{"웹 UI 는 10초", "/api/devices/1-1/command", `{"action":"on"}`, 10 * time.Second},
+		{"단축어는 5초", "/api/shortcuts/command", `{"device":"1-1","action":"on"}`, 5 * time.Second},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				fake := newFakeHome()
+				fake.execute = func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }
+				h := newHandler(t, fake)
+				cookie := login(t, h)
+				_, auth := issueToken(t, h, cookie)
+
+				start := time.Now()
+				w := do(h, "POST", tt.target, tt.body, cookie, auth)
+				checkResponse(t, w, 504, `{"ok":false,"message":"`+home.ErrTimeout.Error()+`"}`)
+				if got := time.Since(start); got != tt.want {
+					t.Errorf("걸린 시간 = %v, 원하는 값 = %v", got, tt.want)
+				}
+			})
+		})
+	}
+}

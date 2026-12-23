@@ -19,6 +19,11 @@
 | `ErrRejected` | 502 |
 | `ErrOffline`, `ErrControllerDown` | 503 |
 | `ErrTimeout` | 504 |
+| 다른 사이트에서 온 요청 | 403 |
+| 받지 않는 메서드 | 405 |
+| 본문이 64KB 초과 | 413 |
+| 로그인 실패가 이어짐 | 429 + `Retry-After` |
+| 그 밖의 오류 | 500 |
 
 ## 인증
 
@@ -44,7 +49,7 @@
 | `PATCH /api/devices/{id}` | `{"name"}` | 200 `Device` |
 | `DELETE /api/nodes/{node_id}` | 없음 | 200 `{"ok":true}`. 그 노드의 기기가 모두 사라진다 |
 | `POST /api/commissions` | `{"code"}` (수동 코드 또는 `MT:` QR 문자열) | 202 `Commission`. 진행은 SSE로 온다 |
-| `GET /api/tokens` | 없음 | `{"tokens":[{"id","name","created_at","last_used_at"}]}` |
+| `GET /api/tokens` | 없음 | `{"tokens":[{"id","name","created_at","last_used_at"}]}`. 쓴 적이 없으면 `last_used_at`은 `null` |
 | `POST /api/tokens` | `{"name"}` | 201 `{"id","name","created_at","token"}` |
 | `DELETE /api/tokens/{id}` | 없음 | 200 `{"ok":true}` |
 
@@ -76,5 +81,5 @@
 - `device`는 이름이나 기기 ID다. 이름은 앞뒤 공백, 대소문자, 유니코드 정규화(NFC) 차이를 무시하고 비교한다.
 - `action`은 `Action` 값이거나 한국어 `켜기`, `끄기`, `전환`이다.
 - `value`는 숫자나 숫자 문자열이다. 단축어의 입력 값이 문자열로 오는 경우가 있다.
-- `Accept: text/plain`이면 `message` 문장만 준다. 오류도 같다.
+- `Accept: text/plain`이면 `message` 문장만 준다. 오류도 같다. 기기 목록은 문장이 없어서 항상 JSON이다.
 - 도어락은 상태만 보여 주고 조작은 받지 않는다. 웹 UI도 같다.

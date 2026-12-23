@@ -71,7 +71,7 @@ func hashToken(raw string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func (s *tokenStore) authenticate(raw string) bool {
+func (s *tokenStore) authenticate(raw string) (tokenInfo, bool) {
 	hash := []byte(hashToken(raw))
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -79,7 +79,7 @@ func (s *tokenStore) authenticate(raw string) bool {
 		return subtle.ConstantTimeCompare([]byte(t.SHA256), hash) == 1
 	})
 	if i < 0 {
-		return false
+		return tokenInfo{}, false
 	}
 	now := time.Now().UTC()
 	if last := s.tokens[i].LastUsedAt; last == nil || now.Sub(*last) >= lastUsedEvery {
@@ -89,7 +89,7 @@ func (s *tokenStore) authenticate(raw string) bool {
 			slog.Error("토큰 사용 시각을 저장하지 못했습니다", "err", err)
 		}
 	}
-	return true
+	return s.tokens[i].tokenInfo, true
 }
 
 func bearerToken(r *http.Request) string {
@@ -132,6 +132,7 @@ func (s *server) createToken(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	logEvent(r, "연결 토큰 만들기", "token", logText(t.Name), "token_id", t.ID)
 	return writeJSON(w, http.StatusCreated, map[string]any{
 		"id": t.ID, "name": t.Name, "created_at": t.CreatedAt, "token": raw,
 	})
@@ -141,12 +142,14 @@ func (s *server) deleteToken(w http.ResponseWriter, r *http.Request) error {
 	id := r.PathValue("id")
 	s.tokens.mu.Lock()
 	defer s.tokens.mu.Unlock()
-	rest := slices.DeleteFunc(slices.Clone(s.tokens.tokens), func(t storedToken) bool { return t.ID == id })
-	if len(rest) == len(s.tokens.tokens) {
+	i := slices.IndexFunc(s.tokens.tokens, func(t storedToken) bool { return t.ID == id })
+	if i < 0 {
 		return &apiError{http.StatusNotFound, "토큰을 찾을 수 없습니다"}
 	}
-	if err := s.tokens.replace(rest); err != nil {
+	t := s.tokens.tokens[i]
+	if err := s.tokens.replace(slices.Delete(slices.Clone(s.tokens.tokens), i, i+1)); err != nil {
 		return err
 	}
+	logEvent(r, "연결 토큰 지우기", "token", logText(t.Name), "token_id", t.ID)
 	return writeOK(w)
 }

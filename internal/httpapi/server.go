@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"path"
 	"strings"
+	"time"
 )
 
 type Config struct {
@@ -27,6 +28,10 @@ type server struct {
 	logins       *loginGate
 	sessions     *sessionStore
 	tokens       *tokenStore
+
+	loginFailures *repeatLog
+	tokenFailures *repeatLog
+	reads         *repeatLog
 }
 
 // New 는 docs/API.md 의 모든 경로와 정적 파일을 처리하는 핸들러를 만든다.
@@ -46,6 +51,10 @@ func New(cfg Config) (http.Handler, error) {
 		logins:       newLoginGate(cfg.Password),
 		sessions:     newSessionStore(),
 		tokens:       tokens,
+
+		loginFailures: newRepeatLog(slog.LevelWarn, "웹 로그인 실패", failureEvery),
+		tokenFailures: newRepeatLog(slog.LevelWarn, "외부 도구 인증 실패", failureEvery),
+		reads:         newRepeatLog(slog.LevelInfo, "외부 도구 조회", readEvery),
 	}
 	for _, rt := range s.routes() {
 		s.mux.HandleFunc(rt.pattern, s.handle(rt))
@@ -59,6 +68,7 @@ func New(cfg Config) (http.Handler, error) {
 	}))
 	protected := csrf.Handler(s.mux)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer limitBodyRead(w) // 읽지 않은 본문은 net/http 가 응답 뒤에 마저 읽는다
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		protected.ServeHTTP(w, r)
 	}), nil
@@ -94,15 +104,15 @@ func (s *server) routes() []route {
 		{"POST /api/tokens", webOnly, s.createToken},
 		{"DELETE /api/tokens/{id}", webOnly, s.deleteToken},
 
-		{"GET /api/integrations/devices", tokenOnly, s.integrationDevices},
+		{"GET /api/integrations/devices", tokenOnly, s.logRead(s.integrationDevices)},
 		{"POST /api/integrations/command", tokenOnly, s.integrationCommand},
-		{"GET /api/integrations/state", tokenOnly, s.integrationState},
+		{"GET /api/integrations/state", tokenOnly, s.logRead(s.integrationState)},
 	}
 }
 
 func (s *server) handle(rt route) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		err := s.authorize(rt.access, r)
+		r, err := s.authorize(rt.access, r)
 		if err == nil {
 			err = rt.handler(w, r)
 		}
@@ -112,20 +122,28 @@ func (s *server) handle(rt route) http.HandlerFunc {
 	}
 }
 
-func (s *server) authorize(a access, r *http.Request) error {
+// authorize 는 토큰으로 온 요청이면 어느 토큰인지 담은 요청을 돌려준다.
+func (s *server) authorize(a access, r *http.Request) (*http.Request, error) {
 	switch a {
 	case public:
-		return nil
+		return r, nil
 	case tokenOnly:
-		if !s.tokens.authenticate(bearerToken(r)) {
-			return &apiError{http.StatusUnauthorized, "토큰이 올바르지 않습니다. 웹 UI에서 새 토큰을 만들어 주세요"}
+		raw := bearerToken(r)
+		t, ok := s.tokens.authenticate(raw)
+		if !ok {
+			reason := "토큰 틀림"
+			if raw == "" {
+				reason = "토큰 없음"
+			}
+			s.tokenFailures.add(r, "route", r.Pattern, "reason", reason)
+			return r, &apiError{http.StatusUnauthorized, "토큰이 올바르지 않습니다. 웹 UI에서 새 토큰을 만들어 주세요"}
 		}
-		return nil
+		return withToken(r, t), nil
 	default:
 		if s.session(r) == nil {
-			return errNotLoggedIn
+			return r, errNotLoggedIn
 		}
-		return nil
+		return r, nil
 	}
 }
 
@@ -178,9 +196,20 @@ func (s *server) serveStatic(w http.ResponseWriter, r *http.Request) {
 	http.FileServerFS(s.static).ServeHTTP(w, r)
 }
 
-const maxBody = 64 << 10
+const (
+	maxBody     = 64 << 10
+	bodyTimeout = 10 * time.Second
+)
+
+// limitBodyRead 는 본문을 천천히 보내 연결을 붙잡지 못하게 한다. 서버 전체에 걸면 SSE 도 끊긴다.
+func limitBodyRead(w http.ResponseWriter) {
+	http.NewResponseController(w).SetReadDeadline(time.Now().Add(bodyTimeout))
+}
 
 func readJSON(w http.ResponseWriter, r *http.Request, v any) error {
+	limitBodyRead(w)
+	// 남겨 두면 처리하는 도중에 요청 ctx 가 취소된다.
+	defer http.NewResponseController(w).SetReadDeadline(time.Time{})
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody))
 	err := dec.Decode(v)
 	if err == nil {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/zzzinho/alfredo/internal/home"
@@ -56,11 +57,18 @@ func (s *server) removeNode(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return &apiError{http.StatusBadRequest, "node_id 는 숫자여야 합니다"}
 	}
+	var names []string // 지운 뒤에는 이름을 알 수 없다
+	for _, d := range s.home.Snapshot().Devices {
+		if d.NodeID == node {
+			names = append(names, d.Name)
+		}
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), removeNodeTimeout)
 	defer cancel()
 	if err := s.home.RemoveNode(ctx, node); err != nil {
 		return err
 	}
+	logEvent(r, "기기 삭제", "devices", logText(strings.Join(names, ", ")), "node", node)
 	return writeOK(w)
 }
 
@@ -78,6 +86,7 @@ func (s *server) startCommission(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return &redactedError{err, body.Code}
 	}
+	logEvent(r, "기기 등록 시작", "commission", c.ID)
 	return writeJSON(w, http.StatusAccepted, c)
 }
 

@@ -250,15 +250,22 @@ func TestSecretsStayOutOfLogs(t *testing.T) {
 	fake.err = errors.New("dial failed for " + code)
 	h := newHandler(t, fake)
 	cookie := login(t, h)
-	_, auth := issueToken(t, h, cookie)
+	id, auth := issueToken(t, h, cookie)
 	do(h, "POST", "/api/login", `{"password":"wrong-password"}`)
 	do(h, "POST", "/api/commissions", `{"code":"`+code+`"}`, cookie)
 	do(h, "GET", "/api/integrations/nope", "", auth)
+	raw := strings.TrimPrefix(auth, "Authorization: Bearer ")
+	do(h, "POST", "/api/integrations/command", `{"device":"`+raw+`","action":"`+raw+`"}`, auth)
+	do(h, "GET", "/api/integrations/state?device="+raw, "", auth)
+	do(h, "GET", "/api/integrations/devices", "", "Authorization: Bearer wrong-token", cookie)
+	do(h, "DELETE", "/api/tokens/"+id, "", cookie)
+	fake.err = nil
+	do(h, "POST", "/api/commissions", `{"code":"`+code+`"}`, cookie)
 
 	if !strings.Contains(logs.String(), "dial failed for ***") {
 		t.Errorf("실패 원인이 로그에 없다: %s", &logs)
 	}
-	for _, secret := range []string{testPassword, "wrong-password", code, strings.TrimPrefix(auth, "Authorization: Bearer "), strings.TrimPrefix(cookie, "Cookie: alfredo_session=")} {
+	for _, secret := range []string{testPassword, "wrong-password", code, raw, hashToken(raw), "wrong-token", hashToken("wrong-token"), strings.TrimPrefix(cookie, "Cookie: alfredo_session=")} {
 		if strings.Contains(logs.String(), secret) {
 			t.Errorf("로그에 %q 가 남았다", secret)
 		}

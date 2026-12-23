@@ -67,6 +67,7 @@ func run(ctx context.Context) error {
 	srv := &http.Server{
 		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
+		IdleTimeout:       2 * time.Minute,
 		// 열린 SSE 는 Shutdown 만으로 끝나지 않는다. 요청 ctx 가 함께 취소돼야 한다.
 		BaseContext: func(net.Listener) context.Context { return ctx },
 	}

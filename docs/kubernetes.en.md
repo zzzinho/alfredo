@@ -69,3 +69,22 @@ To change the controller version, set `matterImage`. Back up first, because you 
 
 - **Do not run two controllers on the same storage.** If you move the controller from another computer, stop it there first.
 - **Use the HTTPS address only.** The pod uses the node's network, so devices on the same network can also reach `http://<node IP>:18090`. That address is not encrypted, and the web login does not persist there because `ALFREDO_SECURE_COOKIE` is `true`.
+
+## What the log shows
+
+Run `kubectl -n alfredo logs deploy/alfredo -c alfredo`. The cluster rotates and deletes these logs, so use a log collector if you want to keep them. Messages are in Korean.
+
+| Message | Meaning | When it is written |
+|---|---|---|
+| `외부 도구 조작` | An external tool sent a command | Every request |
+| `외부 도구 조회` | An external tool read devices or state | The first request at once, then a count every hour |
+| `외부 도구 인증 실패` | A request had no token or a wrong token | The first failure at once, then a count every minute |
+| `웹 로그인 성공`, `웹 로그인 실패` | Web login succeeded or failed | Every success. Failures are counted like the row above |
+| `연결 토큰 만들기`, `연결 토큰 지우기` | A token was created or deleted | Every time |
+| `기기 등록 시작`, `기기 삭제` | Pairing started, or a device was removed | Every time |
+
+- Tokens appear only by name (`token`) and ID (`token_id`). Token values, passwords, and pairing codes are never written.
+- In a grouped line, `repeated` is the number of requests since the previous line, `within` is the period, and the addresses are from the last request.
+- `peer` is the address that connected to the server. Behind a Gateway, it is the Gateway's address.
+- `forwarded_for_unverified` holds up to three addresses from the end of `X-Forwarded-For`. Proxies append to this header, so earlier addresses are easier to forge. Do not use it to block or allow anyone.
+- If you see a command you do not recognize, delete that token in the web UI.

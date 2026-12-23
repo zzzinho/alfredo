@@ -35,21 +35,24 @@ func (s *server) integrationDevices(w http.ResponseWriter, _ *http.Request) erro
 	return writeJSON(w, http.StatusOK, map[string]any{"devices": names})
 }
 
-func (s *server) integrationCommand(w http.ResponseWriter, r *http.Request) error {
+func (s *server) integrationCommand(w http.ResponseWriter, r *http.Request) (err error) {
 	var body struct {
 		Device string      `json:"device"`
 		Action string      `json:"action"`
 		Value  looseNumber `json:"value"`
 	}
+	var cmd home.Command
+	var d home.Device
+	defer func() { logCommand(r, d, body.Device, cmd, err) }()
 	if err := readJSON(w, r, &body); err != nil {
 		return err
 	}
 	action := strings.TrimSpace(body.Action)
-	cmd := home.Command{Action: home.Action(action), Value: body.Value.number}
+	cmd = home.Command{Action: home.Action(action), Value: body.Value.number}
 	if a, ok := koreanActions[action]; ok {
 		cmd.Action = a
 	}
-	d, err := s.findForIntegration(body.Device)
+	d, err = s.findForIntegration(body.Device)
 	if err != nil {
 		return err
 	}

@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net"
+	"net/http"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -166,3 +169,54 @@ type refused string
 
 func (r refused) Error() string        { return string(r) }
 func (r refused) Is(target error) bool { return target == home.ErrInvalid }
+
+// pipeListener 는 synctest 의 가짜 시간으로 실제 http.Server 를 돌리려고 쓴다.
+type pipeListener struct{ conns chan net.Conn }
+
+func (l pipeListener) Accept() (net.Conn, error) {
+	c, ok := <-l.conns
+	if !ok {
+		return nil, net.ErrClosed
+	}
+	return c, nil
+}
+func (l pipeListener) Close() error   { close(l.conns); return nil }
+func (l pipeListener) Addr() net.Addr { return &net.TCPAddr{} }
+
+func TestSlowBodyIsCutOff(t *testing.T) {
+	tests := []struct {
+		name, target string
+		status       int
+	}{
+		{"본문을 읽는 경로", "/api/login", 400},
+		{"인증에서 거부해 본문을 읽지 않는 경로", "/api/integrations/command", 401},
+		{"없는 경로", "/api/none", 404},
+		{"정적 파일 경로", "/", 405},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				l := pipeListener{make(chan net.Conn, 1)}
+				srv := &http.Server{Handler: newHandler(t, newFakeHome())}
+				go srv.Serve(l)
+				client, conn := net.Pipe()
+				l.conns <- conn
+				defer func() { client.Close(); srv.Close() }()
+
+				start := time.Now()
+				fmt.Fprintf(client, "POST %s HTTP/1.1\r\nHost: a\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{", tt.target)
+				reply, err := io.ReadAll(client) // 서버가 연결을 닫아야 끝난다
+				if err != nil {
+					t.Fatal(err)
+				}
+				if want := fmt.Sprintf("HTTP/1.1 %d ", tt.status); !strings.HasPrefix(string(reply), want) {
+					t.Errorf("응답 %.60q, want %q", reply, want)
+				}
+				// 핸들러가 읽는 시간에, 응답 뒤 남은 본문을 버리는 시간이 이어질 수 있다.
+				if took := time.Since(start); took > 2*bodyTimeout+time.Second {
+					t.Errorf("연결을 %v 동안 붙잡았다", took)
+				}
+			})
+		})
+	}
+}

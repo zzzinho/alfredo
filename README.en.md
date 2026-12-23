@@ -13,14 +13,13 @@ Recorded with virtual Matter devices. The web UI is in Korean.
 - **Shared with your other apps**: a Matter device already set up in another app can join Alfredo too, with a new pairing code from that app.
 - **Runs in your home**: the server talks to devices directly on your home network. There is no Alfredo account or cloud.
 
-<p>
-  <img src="docs/images/phone-devices.png" width="280" alt="Phone screen: device list">
-  <img src="docs/images/phone-light.png" width="280" alt="Phone screen: brightness, color temperature, and color controls for a light">
-</p>
+[matterjs-server](https://github.com/matter-js/matterjs-server) handles Matter communication. Alfredo connects to it and adds the web UI and HTTP API. This document calls matterjs-server "the controller".
+
+Alfredo is a proof of concept, and it only pairs, shows, and controls Matter devices. If you need automations, rooms, or devices that do not use Matter, [Home Assistant](https://www.home-assistant.io/) is a better fit.
 
 ## Status
 
-Alfredo is a proof of concept, built for one person in their own home. The web UI, the API messages, and the other documents are in Korean only.
+One person develops Alfredo, and it is built for one person in their own home. The web UI and the API messages are in Korean only, and so are most of the other documents. There are no releases or prebuilt images, so you run it from source.
 
 | Device or tool | What has been tested |
 |---|---|
@@ -70,15 +69,9 @@ After you add the sensor, this command changes the contact sensor on the screen 
 curl -X POST 127.0.0.1:5581/contact/booleanState/stateValue -d false
 ```
 
-When you are done, stop the server with `Ctrl+C` and remove the virtual devices. Their pairing data is removed too.
-
-```bash
-docker compose down -v
-```
-
 ### Add the light, door lock, and thermostat
 
-These three are example apps from the Matter standards group. The image is large: it downloads about 2.7 GB and uses about 11 GB of disk. It is arm64 only, so run it on an Apple Silicon Mac or arm64 Linux.
+This step is optional. These three are example apps from the Matter standards group. The image is large: it downloads about 2.7 GB and uses about 11 GB of disk. It is arm64 only, so run it on an Apple Silicon Mac or arm64 Linux.
 
 ```bash
 docker compose up -d
@@ -90,9 +83,17 @@ docker compose up -d
 | Door lock (state only) | `24970112330` |
 | Thermostat | `14970112338` |
 
+### Clean up
+
+Stop the server with `Ctrl+C` and remove the virtual devices. Their pairing data is removed too.
+
+```bash
+docker compose down -v
+```
+
 ## Real devices
 
-Run the controller directly on a computer on the same network as your devices. Docker on macOS cannot see the devices in your home. Node.js 22.13 or later is required.
+Run the controller directly on a computer on the same network as your devices. Docker on macOS cannot see the devices in your home. [Node.js](https://nodejs.org/) 22.13 or later is required.
 
 ```bash
 mkdir -p -m 700 ~/.alfredo
@@ -102,23 +103,24 @@ npx --yes matter-server@1.6.2 \
   --primary-interface en0
 ```
 
-Replace `en0` with the interface connected to your home network. **Do not remove `--listen-address` or change it to an IP address.** In another terminal, run Alfredo.
+Replace `en0` with the interface connected to your home network. **Do not remove `--listen-address` or change it to an IP address.** In another terminal, run Alfredo from the repository folder.
 
 ```bash
-ALFREDO_MATTER_URL=unix://$HOME/.alfredo/matter.sock ALFREDO_PASSWORD=your-password go run ./cmd/alfredo
+ALFREDO_MATTER_URL=unix://$HOME/.alfredo/matter.sock \
+  ALFREDO_PASSWORD=your-password go run ./cmd/alfredo
 ```
 
 Set up a new Wi-Fi device in its own app first. Then get a new pairing code from that app and enter it in Alfredo. [docs/real-devices.md](docs/real-devices.md) (Korean) covers network requirements, pairing codes, and troubleshooting.
 
 ## Control devices from other tools
 
-Create a token under **설정** (Settings) in the web UI and send it in the `Authorization` header. A token can only read and control devices.
+Create a token under **설정** (Settings) in the web UI and send it in the `Authorization` header. A token can only read and control devices. For `device`, use the name shown in the web UI.
 
 ```bash
 curl http://127.0.0.1:8090/api/integrations/command \
   -H "Authorization: Bearer YOUR_TOKEN" \
   -H "Accept: text/plain" \
-  -d '{"device":"Living room light","action":"on"}'
+  -d '{"device":"Virtual plug","action":"on"}'
 ```
 
 These guides are in Korean:
@@ -142,70 +144,13 @@ These guides are in Korean:
 
 ## Deploy to Kubernetes
 
-[deploy/alfredo](deploy/alfredo) is a Helm chart that runs the controller and Alfredo in one pod. It contains values for the repository owner's cluster, so it does not work on another cluster as is.
+A Helm chart runs the controller and Alfredo in one pod. You build the image yourself. [Deploy to Kubernetes](docs/kubernetes.en.md) covers the requirements, values, deployment steps, and backups.
 
-### Values to change for your cluster
+## Questions and contributing
 
-| File | Value | Change it to |
-|---|---|---|
-| [values.yaml](deploy/alfredo/values.yaml) | `image` | The address and digest of the image you build and push |
-| | `host` | The HTTPS host name for the web UI |
-| | `primaryInterface` | The node's network interface on the same network as your devices |
-| [deployment.yaml](deploy/alfredo/templates/deployment.yaml) | `nodeSelector` | The name of a node on the same network as your devices |
-| [httproute.yaml](deploy/alfredo/templates/httproute.yaml) | `parentRefs` | The name and namespace of the Gateway that handles HTTPS. Use a Gateway that is not exposed to the internet |
-| [pvc.yaml](deploy/alfredo/templates/pvc.yaml) | `storageClassName` | A StorageClass in your cluster |
-
-The chart does not include the following, so prepare them yourself:
-
-- A Gateway that supports the Gateway API, and a DNS record for `host`
-- A namespace that allows `hostNetwork` pods. The commands below use `alfredo`
-- A Secret named `alfredo-secret` with the password under the key `ALFREDO_PASSWORD`
-
-### Deploy or upgrade
-
-Push the image before you apply the chart. Otherwise the pod cannot start because the image does not exist.
-
-1. Build and push the image, then read its digest. Change `linux/amd64` to match your node.
-
-   ```bash
-   docker buildx build --platform linux/amd64 --push -t <registry>/alfredo:<version> .
-   docker buildx imagetools inspect <registry>/alfredo:<version> | grep -m1 Digest
-   ```
-
-2. Set `image` in `values.yaml` to `<registry>/alfredo:<version>@<digest>`.
-3. Apply the chart. If you use a GitOps tool such as Argo CD, commit the change instead of running this command.
-
-   ```bash
-   helm upgrade --install alfredo deploy/alfredo --namespace alfredo
-   ```
-
-To change the controller version, update both `matterImage` in `values.yaml` and [compose.yml](compose.yml). Back up first, because you cannot go back if the new version changes the storage format.
-
-### Operating notes
-
-- **Back up the volume yourself.** The chart has no backup. If you lose the `alfredo-matter` volume, you have to pair every device again. Save a copy after you add or remove a device. Anyone with this copy can control your devices, so keep it secret.
-
-  ```bash
-  (umask 077; kubectl -n alfredo exec deploy/alfredo -c matter -- \
-    tar -C /data --exclude=matter.lock --exclude=matter.pid -cf - certificates config ota server-1-fff1 vendors > alfredo-matter.tar)
-  ```
-
-- **Do not run two controllers on the same storage.** If you move the controller from another computer, stop it there first.
-- **Use the HTTPS address only.** The pod uses the node's network, so devices on the same network can also reach `http://<node IP>:18090`. That address is not encrypted, and the web login does not persist there because `ALFREDO_SECURE_COOKIE` is `true`.
-
-## Architecture and development
-
-Alfredo leaves Matter communication to [matterjs-server](https://github.com/matter-js/matterjs-server), which this document calls the controller. The design and its reasons are in [docs/DESIGN.md](docs/DESIGN.md) (Korean).
-
-```bash
-go test -race ./...
-```
-
-To test against the controller as well, start all the virtual devices fresh and do not pair any of them. The test changes their pairing state.
-
-```bash
-ALFREDO_LIVE_MATTER_URL=ws://127.0.0.1:5580/ws ALFREDO_LIVE_SENSOR_URL=http://127.0.0.1:5581 go test -run TestLive ./internal/matterjs/
-```
+- **Bugs and questions**: [GitHub issues](https://github.com/zzzinho/alfredo/issues).
+- **Security vulnerabilities**: report them privately as described in [SECURITY.md](SECURITY.md#security), not in a public issue.
+- **Development**: [CONTRIBUTING.md](CONTRIBUTING.md#contributing) has the test commands and the checks that CI runs. The design and its reasons are in [docs/DESIGN.md](docs/DESIGN.md) (Korean).
 
 ## License
 

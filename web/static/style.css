@@ -172,7 +172,8 @@ dialog::backdrop { background: rgb(5 10 8 / .55); }
 .sheet[open] { animation: rise .22s ease-out; }
 @keyframes rise { from { translate: 0 40px; opacity: 0; } }
 .sheet-head {
-  position: sticky; top: 0; z-index: 1; display: flex; justify-content: space-between; gap: 12px; padding: 18px 10px 16px var(--gutter);
+  position: sticky; top: 0; z-index: 1; display: flex; justify-content: space-between; gap: 12px;
+  padding: 18px calc(10px + env(safe-area-inset-right)) 16px calc(var(--gutter) + env(safe-area-inset-left));
   background: var(--bg); border-bottom: 1px solid var(--line); transition: background-color .25s, color .25s;
 }
 .sheet-head h2 { font-size: 1.35rem; }
@@ -183,7 +184,10 @@ dialog::backdrop { background: rgb(5 10 8 / .55); }
 .sheet:not([data-power="off"]) .sheet-head :focus-visible { outline-color: currentColor; }
 .sheet-head h2:focus { outline: none; }
 .icon-button { flex: none; width: 48px; height: 48px; display: grid; place-items: center; border-radius: 8px; }
-.sheet-body { display: grid; gap: 24px; padding: 20px var(--gutter) calc(20px + env(safe-area-inset-bottom)); }
+.sheet-body {
+  display: grid; gap: 24px;
+  padding: 20px calc(var(--gutter) + env(safe-area-inset-right)) calc(20px + env(safe-area-inset-bottom)) calc(var(--gutter) + env(safe-area-inset-left));
+}
 .power { min-height: 56px; border-radius: 8px; border: 1.5px solid var(--control); font-weight: 700; }
 .power[aria-checked="false"] { background: var(--ink); color: var(--bg); border-color: transparent; }
 .power:disabled { opacity: .45; }
@@ -249,25 +253,32 @@ dialog .toast { bottom: calc(20px + env(safe-area-inset-bottom)); }
 .steps > li::before { content: counter(step); position: absolute; left: 0; top: -1px; width: 24px; height: 26px; display: grid; place-items: center; background: var(--ink); color: var(--bg); border-radius: 5px; font-weight: 700; font-size: .88rem; }
 .steps a.secondary { justify-self: start; }
 .fresh:empty { display: none; }
+.fresh summary { padding: 6px 0; color: var(--muted); font-size: .88rem; cursor: pointer; }
+.fresh details .copy { margin-top: 8px; }
 .fresh { display: grid; gap: 8px; padding: 12px; border: 2px solid var(--power); border-radius: 8px; }
 .tokens li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); }
 .tokens strong, .tokens .hint { display: block; }
 .tokens .danger { padding: 0 10px; }
 
 @media (min-width: 860px) {
-  .shell { display: grid; grid-template-columns: 188px minmax(0, 1fr); max-width: 1180px; margin: 0 auto; }
-  .tabs { position: sticky; top: 0; height: 100dvh; flex-direction: column; border: 0; padding: 44px 12px; gap: 2px; }
+  .shell { display: grid; grid-template-columns: calc(188px + env(safe-area-inset-left)) minmax(0, 1fr); max-width: 1180px; margin: 0 auto; }
+  .tabs { position: sticky; top: 0; height: 100dvh; flex-direction: column; border: 0; padding: 44px 12px 44px calc(12px + env(safe-area-inset-left)); gap: 2px; }
   .tabs a { flex: none; min-height: 48px; display: flex; justify-content: flex-start; gap: 12px; padding: 0 12px; font-size: 1rem; }
   .tabs a[aria-current]::before { left: 0; top: 10px; bottom: 10px; width: 3px; height: auto; }
   .tabs a.running::after { position: static; margin: 0 0 0 auto; }
-  main#view { padding: 44px 32px 60px; }
+  main#view { padding: 44px calc(32px + env(safe-area-inset-right)) 60px 32px; }
   h1 { font-size: 2.1rem; }
   .summary { margin-bottom: 30px; }
   .house { grid-template-columns: minmax(0, 1fr) 300px; gap: 48px; align-items: start; }
   .house > section[hidden] + section, .house:has(> section[hidden]) { grid-template-columns: minmax(0, 1fr); }
   .toast { bottom: 28px; }
-  .sheet { width: 420px; height: 100dvh; max-height: none; margin: 0 0 0 auto; border-radius: 0; }
+  .sheet { width: calc(420px + env(safe-area-inset-right)); height: 100dvh; max-height: none; margin: 0 0 0 auto; border-radius: 0; }
+  .sheet-head, .sheet-body { padding-left: var(--gutter); }
   @keyframes rise { from { translate: 40px 0; opacity: 0; } }
+}
+/* 가로로 든 iPhone 은 좌우 안전 여백을 빼면 두 열이 들어가지 않는다 */
+@media (min-width: 860px) and (max-height: 500px) and (pointer: coarse) {
+  .house { grid-template-columns: minmax(0, 1fr); gap: 30px; }
 }
 @media (hover: hover) {
   .row-more:hover, .icon-button:hover, .plain:hover, .secondary:hover:not(:disabled), .danger:hover { background: rgb(128 140 132 / .2); }

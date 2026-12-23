@@ -1,6 +1,6 @@
 #!/bin/bash
 # shortcut/device.plist 를 검사하고 서명해 web/static/alfredo.shortcut 에 쓴다. Mac 에서만 돈다.
-# 서명할 때 파일 사본이 Apple 로 간다. 그래서 자리 표시 값이 아닌 주소나 토큰이 있으면 멈춘다.
+# 서명할 때 파일 사본이 Apple 로 간다. 그래서 주소나 토큰이 있으면 멈춘다.
 # 서명에는 시각이 들어가므로 원본이 같아도 결과 파일은 돌릴 때마다 다르다.
 set -euo pipefail
 
@@ -22,18 +22,14 @@ expect() {
 	actual=$(plutil -extract "$1" raw -o - "$source_plist") || fail "$1 값이 없습니다"
 	[[ $actual == "$2" ]] || fail "$1 은 '$2' 이어야 합니다"
 }
-placeholder_url=http://example.local:8090
-expect WFWorkflowImportQuestions 2
+expect WFWorkflowImportQuestions 1
 expect WFWorkflowImportQuestions.0.ActionIndex 0
-expect WFWorkflowImportQuestions.0.DefaultValue "$placeholder_url"
-expect WFWorkflowImportQuestions.1.ActionIndex 1
-expect WFWorkflowImportQuestions.1.DefaultValue ""
-expect WFWorkflowActions.0.WFWorkflowActionParameters.WFTextActionText "$placeholder_url"
-expect WFWorkflowActions.1.WFWorkflowActionParameters.WFTextActionText REPLACE_ME
+expect WFWorkflowImportQuestions.0.DefaultValue ""
+expect WFWorkflowActions.0.WFWorkflowActionParameters.WFTextActionText REPLACE_ME
 
 xml=$(plutil -convert xml1 -o - "$source_plist")
-other_urls=$(grep -Eo 'https?://[^<"[:space:]]+' <<<"$xml" | grep -Fxv -e "$placeholder_url" -e http://www.apple.com/DTDs/PropertyList-1.0.dtd || true)
-[[ -z $other_urls ]] || fail "자리 표시가 아닌 주소가 있습니다: $other_urls"
+other_urls=$(grep -Eo 'https?://[^<"[:space:]]+' <<<"$xml" | grep -Fxv -e http://www.apple.com/DTDs/PropertyList-1.0.dtd || true)
+[[ -z $other_urls ]] || fail "주소가 있습니다: $other_urls"
 for private in "$(id -un)" "$(id -F)" "$(scutil --get LocalHostName 2>/dev/null || true)" alfredo; do
 	[[ -z $private ]] || ! grep -Fqi -- "$private" <<<"$xml" || fail "원본에 '$private' 가 있습니다"
 done

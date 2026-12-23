@@ -58,8 +58,14 @@ export function settingsScreen({ onLogout }) {
           const token = await request('POST', '/api/tokens', { name: name.value.trim() });
           fresh.dataset.id = token.id;
           fresh.replaceChildren(
-            h('p', {}, h('strong', {}, `${token.name} 토큰`), ' 지금만 볼 수 있습니다. 화면을 떠나기 전에 복사하세요.'),
-            copyField('토큰', token.token));
+            ...(localOnly
+              ? [h('p', {}, h('strong', {}, `${token.name} 토큰`), ' 지금만 볼 수 있습니다. "기기 조작" 단축어에는 iPhone에서 만든 연결 정보가 필요합니다.'),
+                copyField('토큰', token.token)]
+              : [h('p', {}, h('strong', {}, `${token.name} 연결 정보`), ' 지금만 볼 수 있습니다. 화면을 떠나기 전에 복사하세요.'),
+                copyField('연결 정보', `${location.origin} ${token.token}`),
+                h('details', {}, h('summary', {}, '토큰만 복사'),
+                  h('p', { class: 'hint' }, '단축어를 직접 만들 때만 씁니다.'),
+                  copyField('토큰', token.token))]));
           name.value = '';
           name.blur();
           await load();
@@ -81,6 +87,22 @@ export function settingsScreen({ onLogout }) {
     }),
   }, '로그아웃');
 
+  const steps = () => h('ol', { class: 'steps' },
+    h('li', {}, h('h3', {}, '토큰 만들고 연결 정보 복사'),
+      localOnly && h('p', {}, '지금 주소는 이 컴퓨터에서만 열립니다. iPhone의 Safari에서 이 화면을 열어 토큰을 만드세요.'),
+      form, fresh),
+    h('li', {}, h('h3', {}, '단축어 내려받기'),
+      h('a', { class: 'secondary', href: '/alfredo.shortcut', download: '기기 조작.shortcut' }, '단축어 내려받기'),
+      h('p', { class: 'hint' }, 'Safari 주소 막대의 페이지 메뉴에서 "다운로드"를 열고 파일을 누르면 단축어 앱이 열립니다.')),
+    h('li', {}, h('h3', {}, '단축어 앱에서 마무리'),
+      h('p', {}, '"단축어 설정"을 누르고 연결 정보를 붙여 넣은 뒤 "단축어 추가"를 누릅니다. 처음 실행할 때 연결을 묻는 창이 뜨면 허용합니다.'),
+      h('p', { class: 'hint' }, '다시 설치할 때는 단축어 앱의 "기기 조작"과 파일 앱에 내려받은 파일을 먼저 지우세요. 남아 있으면 같은 단축어가 두 개 생깁니다.')));
+
+  // 홈 화면 앱에서 파일을 열면 iOS 미리보기가 화면을 덮고 돌아올 길이 없다.
+  const inSafari = () => [
+    h('p', {}, '설치는 Safari에서 합니다. 아래 주소를 Safari에서 열고 로그인하면 설치 순서가 나옵니다.'),
+    copyField('Safari에서 열 주소', `${location.origin}/#/settings`)];
+
   load();
   return {
     title: '설정',
@@ -88,21 +110,11 @@ export function settingsScreen({ onLogout }) {
       h('h1', {}, '설정'),
       h('section', {},
         h('h2', {}, 'iPhone 단축어 설치'),
-        h('p', {}, '단축어를 설치하면 Siri, 제어 센터, 홈 화면에서 기기를 켜고 끌 수 있습니다. 설치 중에 서버 주소와 토큰을 묻습니다.'),
-        h('ol', { class: 'steps' },
-          h('li', {}, h('h3', {}, '토큰 만들고 복사'), form, fresh),
-          h('li', {}, h('h3', {}, '서버 주소 복사'), copyField('서버 주소', location.origin),
-            localOnly && h('p', { class: 'hint' }, '이 주소는 이 컴퓨터에서만 열립니다. iPhone에서 이 화면을 열어 그 주소를 복사하세요.')),
-          h('li', {}, h('h3', {}, '단축어 내려받기'),
-            h('a', { class: 'secondary', href: '/alfredo.shortcut', download: '기기 조작.shortcut' }, '단축어 내려받기'),
-            h('p', { class: 'hint' }, standalone
-              ? '홈 화면에서 연 이 화면에서 내려받지 못하면 Safari에서 같은 주소를 열어 주세요.'
-              : 'Safari 주소 막대의 페이지 메뉴에서 "다운로드"를 열고 파일을 누르면 단축어 앱이 열립니다.')),
-          h('li', {}, h('h3', {}, '단축어 앱에서 마무리'),
-            h('p', {}, '"단축어 설정"을 누르고 서버 주소와 토큰을 차례로 붙여 넣은 뒤 "단축어 추가"를 누릅니다. 처음 실행할 때 연결을 묻는 창이 뜨면 허용합니다.'),
-            h('p', { class: 'hint' }, '다시 설치할 때는 단축어 앱의 "기기 조작"과 파일 앱에 내려받은 파일을 먼저 지우세요. 남아 있으면 같은 단축어가 두 개 생깁니다.')))),
+        h('p', {}, '단축어를 설치하면 Siri, 제어 센터, 홈 화면에서 기기를 켜고 끌 수 있습니다.'),
+        ...(standalone ? inSafari() : [steps()])),
       h('section', {}, h('h2', {}, '만든 토큰'),
         h('p', { class: 'hint' }, '토큰으로는 기기 조작과 상태 확인만 할 수 있습니다. iPhone을 바꾸거나 잃어버렸으면 폐기하세요.'),
+        ...(standalone ? [form, fresh] : []),
         list, listNote),
       h('section', {}, h('h2', {}, '이 브라우저'), logout)),
     render() {},

@@ -4,7 +4,9 @@
 
 A Go server that controls the Matter devices in your home through a web UI and an HTTP API.
 
-![Desktop screen: light, plug, and heating controls on the left, door lock state and sensor values on the right](docs/images/desktop.png)
+<img src="docs/images/demo.gif" width="560" alt="The living room light is turned on, brightened, and recolored in the web UI at the top; curl commands in the terminal below then turn it off and open a virtual window sensor, and the web UI updates right away">
+
+Recorded with virtual Matter devices. The web UI is in Korean.
 
 - **Web UI**: turn devices on and off and set brightness, color temperature, color, and heating target from a phone or computer browser. The screen updates as soon as a device changes.
 - **External connections**: create a token and control devices over HTTP from another tool. Any tool that can send an HTTP request works, such as a script or iPhone Shortcuts.

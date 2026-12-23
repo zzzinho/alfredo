@@ -2,12 +2,13 @@
 
 [한국어](kubernetes.md) | English
 
-[deploy/alfredo](../deploy/alfredo) is a Helm chart that runs the controller and Alfredo in one pod. There is no prebuilt image, so you build your own.
+[deploy/alfredo](../deploy/alfredo) is a Helm chart that runs the controller and Alfredo in separate pods. Only the controller uses the node's network. The two pods talk over a Unix socket on a small shared volume. There is no prebuilt image, so you build your own.
 
 ## Before you start
 
-- A node on the same network as your devices. The pod uses the node's network through `hostNetwork`
+- A node on the same network as your devices. The controller pod uses the node's network through `hostNetwork`
 - A namespace that allows `hostNetwork` pods. The commands below use `alfredo`
+- A CNI that enforces NetworkPolicy, such as Calico or Cilium. Other CNIs silently ignore `ingressFrom` below
 - A Secret named `alfredo-secret` with the password under the key `ALFREDO_PASSWORD`
 - For HTTPS, a Gateway that supports the Gateway API and a DNS record for `host`. Use a Gateway that is not exposed to the internet
 
@@ -26,15 +27,25 @@ gateway:
   name: my-gateway
   namespace: gateway-system
   sectionName: https
+ingressFrom:
+  - namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: gateway-system
+    podSelector:
+      matchLabels:
+        gateway.networking.k8s.io/gateway-name: my-gateway
 ```
 
 | Value | Required | Meaning |
 |---|---|---|
 | `image` | Yes | The address and digest of the image you build and push |
 | `primaryInterface` | Yes | The node's network interface on the same network as your devices |
-| `nodeSelector` | No | The node to run on. Set it if some nodes are on another network, or if your volumes are tied to one node |
+| `ingressFrom` | Yes | The pods that can connect to Alfredo, in the format of a NetworkPolicy `from` list |
+| `nodeSelector` | No | The node to run both pods on. Set it if some nodes are on another network, or if your volumes are tied to one node |
 | `host`, `gateway` | No | The HTTPS host name for the web UI and the Gateway that handles it. Without `host`, the chart creates no HTTPRoute |
 | `storageClassName` | No | The cluster's default StorageClass is used if this is empty |
+
+`ingressFrom` usually selects the pods of your `gateway`. Their labels depend on the Gateway implementation, so check them with `kubectl get pods -A --show-labels`. Pods that are not on the list cannot connect to Alfredo, and Alfredo cannot open any outgoing connection.
 
 The web login persists over HTTPS only. If you leave `host` empty, put another HTTPS proxy in front.
 
@@ -58,6 +69,13 @@ Push the image before you apply the chart. Otherwise the pod cannot start becaus
 
 To change the controller version, set `matterImage`. Back up first, because you cannot go back if the new version changes the storage format.
 
+### Upgrade from chart 0.1.0, which used one pod
+
+1. Add `ingressFrom` to your values first. Without it, the chart does not render and your current installation stays as it is.
+2. Apply the chart. The new controller starts after the old pod stops, so expect a few seconds of downtime. The chart keeps your two existing volumes and adds only `alfredo-socket`.
+
+The address `http://<node IP>:18090` no longer exists. Change any tool that uses it to the HTTPS address. To roll back, apply the old chart again.
+
 ## Operating notes
 
 - **Back up the volume yourself.** The chart has no backup. If you lose the `alfredo-matter` volume, you have to pair every device again. Save a copy after you add or remove a device. Anyone with this copy can control your devices, so keep it secret.
@@ -67,12 +85,11 @@ To change the controller version, set `matterImage`. Back up first, because you 
     tar -C /data --exclude=matter.lock --exclude=matter.pid -cf - certificates config ota server-1-fff1 vendors > alfredo-matter.tar)
   ```
 
-- **Do not run two controllers on the same storage.** If you move the controller from another computer, stop it there first.
-- **Use the HTTPS address only.** The pod uses the node's network, so devices on the same network can also reach `http://<node IP>:18090`. That address is not encrypted, and the web login does not persist there because `ALFREDO_SECURE_COOKIE` is `true`.
+- **Do not run two controllers on the same storage.** If you move the controller from another computer, stop it there first. The lock file in the storage does not stop a controller in another pod or on another computer. For the same reason, do not force-delete the controller pod (`kubectl delete --force`).
 
 ## What the log shows
 
-Run `kubectl -n alfredo logs deploy/alfredo -c alfredo`. The cluster rotates and deletes these logs, so use a log collector if you want to keep them. Messages are in Korean.
+Run `kubectl -n alfredo logs deploy/alfredo-app`. The cluster rotates and deletes these logs, so use a log collector if you want to keep them. Messages are in Korean.
 
 | Message | Meaning | When it is written |
 |---|---|---|

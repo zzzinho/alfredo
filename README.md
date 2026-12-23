@@ -142,7 +142,7 @@ curl http://127.0.0.1:8090/api/integrations/command \
 
 ## 쿠버네티스에 배포하기
 
-컨트롤러와 Alfredo를 파드 하나에 올리는 Helm 차트 제공. 이미지는 직접 빌드 필요. 준비할 것, 설정 값, 배포 순서, 백업은 [쿠버네티스에 배포하기](docs/kubernetes.md) 참고.
+컨트롤러와 Alfredo를 각각의 파드로 올리는 Helm 차트 제공. 이미지는 직접 빌드 필요. 준비할 것, 설정 값, 배포 순서, 백업은 [쿠버네티스에 배포하기](docs/kubernetes.md) 참고.
 
 ## 문의와 기여
 

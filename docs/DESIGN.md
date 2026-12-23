@@ -84,7 +84,7 @@ iPhone에서 쓰는 다른 방법 가운데 제외한 것은 둘.
 컨트롤러는 기기와 같은 네트워크에 직접 연결 필요. macOS Docker 안에서는 실제 기기가 보이지 않음.
 
 1. **시험**: Mac에서 `matter-server`를 직접 실행하고 유닉스 소켓으로 연결. 전구를 확인한 방법이며, 명령은 [real-devices.md](real-devices.md) 참고
-2. **상시 운영**: 항상 켜져 있는 Linux 컴퓨터나 쿠버네티스의 `hostNetwork` 파드에서 실행. 파드 하나에 컨트롤러와 Alfredo를 함께 두고 유닉스 소켓으로 연결. 차트는 [deploy/alfredo](../deploy/alfredo), 배포 방법은 [kubernetes.md](kubernetes.md) 참고
+2. **상시 운영**: 항상 켜져 있는 Linux 컴퓨터나 쿠버네티스에서 실행. 쿠버네티스에서는 컨트롤러만 `hostNetwork` 파드로 두고, Alfredo는 별도 파드에서 유닉스 소켓으로 연결. Alfredo가 뚫려도 집 네트워크에 직접 닿지 않게 하기 위한 분리. 차트는 [deploy/alfredo](../deploy/alfredo), 배포 방법은 [kubernetes.md](kubernetes.md) 참고
 
 ## 아직 하지 않는 것
 

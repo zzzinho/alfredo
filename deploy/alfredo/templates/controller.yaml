@@ -1,3 +1,5 @@
+# Matter 컨트롤러. 이름과 selector 는 앱과 한 파드였을 때 그대로 둔다. 그래야 그 버전에서 올리거나
+# 되돌릴 때도 Recreate 가 옛 컨트롤러를 끝낸 뒤 새 컨트롤러를 띄운다. 앱은 app.yaml 에 있다
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -6,7 +8,7 @@ metadata:
     app.kubernetes.io/name: alfredo
 spec:
   replicas: 1
-  # 컨트롤러 둘이 같은 fabric 저장소를 쓰지 않게 한다. 배포마다 수 초 끊긴다
+  # 컨트롤러 둘이 같은 fabric 저장소를 쓰지 않게 한다. 저장소의 matter.lock 은 다른 파드를 막지 못한다
   strategy:
     type: Recreate
   selector:
@@ -16,6 +18,7 @@ spec:
     metadata:
       labels:
         app.kubernetes.io/name: alfredo
+        app.kubernetes.io/component: controller
     spec:
       {{- with .Values.nodeSelector }}
       nodeSelector:
@@ -26,7 +29,7 @@ spec:
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
-        # 두 컨테이너의 UID 가 같아야 유닉스 소켓에 붙는다. 1000 은 컨트롤러 이미지의 사용자다
+        # 두 파드의 UID 가 같아야 유닉스 소켓에 붙는다. 1000 은 컨트롤러 이미지의 사용자다
         runAsUser: 1000
         runAsGroup: 1000
         seccompProfile:
@@ -42,6 +45,12 @@ spec:
               value: {{ required "primaryInterface must be set" .Values.primaryInterface | quote }}
             - name: DISABLE_DASHBOARD
               value: "true"
+          # 노드 포트 하나를 차지해, 파드를 지웠을 때 옛 파드가 끝나기 전에는 새 파드가 배치되지 않게 한다
+          ports:
+            - name: mdns
+              containerPort: 5353
+              hostPort: 5353
+              protocol: UDP
           # 버전을 올린 뒤 저장소를 옮기는 시간까지 기다린다. 이미지의 HEALTHCHECK 도 15분을 준다
           startupProbe:
             exec:
@@ -60,7 +69,7 @@ spec:
               memory: 192Mi
             limits:
               memory: 512Mi
-          securityContext: &locked
+          securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities:
@@ -70,60 +79,10 @@ spec:
               mountPath: /data
             - name: socket
               mountPath: /run/matter
-        - name: alfredo
-          image: {{ required "image must be set" .Values.image | quote }}
-          env:
-            - name: NODE_IP
-              valueFrom:
-                fieldRef:
-                  fieldPath: status.hostIP
-            # hostNetwork 라 같은 LAN 의 기기는 게이트웨이를 거치지 않고 http://<노드 IP>:18090 으로도 닿는다
-            - name: ALFREDO_ADDR
-              value: $(NODE_IP):18090
-            - name: ALFREDO_MATTER_URL
-              value: unix:///run/matter/matter.sock
-            - name: ALFREDO_DATA_DIR
-              value: /data
-            - name: ALFREDO_SECURE_COOKIE
-              value: "true"
-            # Secret 은 차트 밖에서 만든다
-            - name: ALFREDO_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: alfredo-secret
-                  key: ALFREDO_PASSWORD
-          ports:
-            - name: http
-              containerPort: 18090
-          # /healthz 는 컨트롤러 연결을 보지 않는다. 컨트롤러가 끊겨도 Alfredo 는 재시작하지 않고 다시 붙는다
-          readinessProbe:
-            httpGet:
-              path: /healthz
-              port: http
-            periodSeconds: 10
-          livenessProbe:
-            httpGet:
-              path: /healthz
-              port: http
-            periodSeconds: 30
-          resources:
-            requests:
-              cpu: 10m
-              memory: 32Mi
-            limits:
-              memory: 128Mi
-          securityContext: *locked
-          volumeMounts:
-            - name: data
-              mountPath: /data
-            - name: socket
-              mountPath: /run/matter
       volumes:
         - name: matter
           persistentVolumeClaim:
             claimName: alfredo-matter
-        - name: data
-          persistentVolumeClaim:
-            claimName: alfredo-data
         - name: socket
-          emptyDir: {}
+          persistentVolumeClaim:
+            claimName: alfredo-socket

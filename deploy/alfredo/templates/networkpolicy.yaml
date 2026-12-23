@@ -1,0 +1,21 @@
+{{- if not .Values.ingressFrom }}{{ fail "ingressFrom must be set: list the NetworkPolicy peers (your gateway pods) allowed to reach Alfredo" }}{{ end }}
+# 앱 파드만 고른다. 컨트롤러는 hostNetwork 라 NetworkPolicy 가 적용되지 않는다
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: alfredo-app
+  labels:
+    app.kubernetes.io/name: alfredo-app
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: alfredo-app
+  # egress 규칙이 없어 나가는 연결은 DNS 까지 모두 막힌다. 컨트롤러와는 소켓으로만 이야기한다
+  policyTypes: ["Ingress", "Egress"]
+  # kubelet 의 probe 는 여기 없어도 된다. 파드가 있는 노드에서 오는 연결은 막지 않는다
+  ingress:
+    - from:
+        {{- toYaml .Values.ingressFrom | nindent 8 }}
+      ports:
+        - port: 8090
+          protocol: TCP

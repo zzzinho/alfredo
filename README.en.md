@@ -144,7 +144,7 @@ These guides are in Korean:
 
 ## Deploy to Kubernetes
 
-A Helm chart runs the controller and Alfredo in one pod. You build the image yourself. [Deploy to Kubernetes](docs/kubernetes.en.md) covers the requirements, values, deployment steps, and backups.
+A Helm chart runs the controller and Alfredo in separate pods. You build the image yourself. [Deploy to Kubernetes](docs/kubernetes.en.md) covers the requirements, values, deployment steps, and backups.
 
 ## Questions and contributing
 

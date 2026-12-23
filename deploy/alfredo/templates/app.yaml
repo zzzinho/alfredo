@@ -52,6 +52,10 @@ spec:
               value: /data
             - name: ALFREDO_SECURE_COOKIE
               value: "true"
+            {{- with .Values.publicUrl }}
+            - name: ALFREDO_PUBLIC_URL
+              value: {{ . | quote }}
+            {{- end }}
             # Secret 은 차트 밖에서 만든다
             - name: ALFREDO_PASSWORD
               valueFrom:

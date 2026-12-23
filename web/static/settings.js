@@ -3,7 +3,7 @@ import { request } from './api.js';
 import { busy, confirmDialog, copyField, h, toast } from './dom.js';
 import { icon } from './icons.js';
 import * as store from './store.js';
-import { METHODS } from './connections.js';
+import { METHODS, toolServer } from './connections.js';
 
 const dateText = (iso) => new Date(iso).toLocaleDateString('ko-KR', { year: 'numeric', month: 'long', day: 'numeric' });
 // Go 의 빈 시각(0001년)도 "쓴 적 없음" 이다.
@@ -33,10 +33,12 @@ export function settingsScreen({ onLogout }) {
   const error = h('p', { class: 'error', role: 'alert' });
   const create = h('button', { type: 'submit', class: 'primary' }, '토큰 만들기');
   const methods = METHODS.map(methodItem);
+  const publicNote = h('p', { class: 'hint', hidden: true }, '공개 주소를 정하거나 바꾸기 전에 만든 토큰은 인터넷에서 거부됩니다. 새로 만들어 바꾸세요.');
+  let server = toolServer();
   let created = null; // 방금 만든 토큰. 원문은 이 화면을 떠나면 사라진다.
 
   function render() {
-    const state = { token: created?.token, devices: store.allDevices() };
+    const state = { server, token: created?.token, devices: store.allDevices() };
     for (const method of methods) method.update(state);
   }
 
@@ -52,7 +54,7 @@ export function settingsScreen({ onLogout }) {
       h('div', {}, title, h('p', {}, '지금만 볼 수 있습니다. 쓸 곳에 맞는 값을 복사하세요.')),
       ...METHODS.map((method, i) => h('div', { class: 'credential' },
         h('strong', {}, method.credentialLabel),
-        method.blocked ? h('p', {}, method.blocked) : copyField(method.credentialLabel, method.credential(token.token)),
+        method.blocked?.(server) ? h('p', {}, method.blocked(server)) : copyField(method.credentialLabel, method.credential(token.token, server)),
         h('button', { type: 'button', class: 'link', onclick: () => methods[i].open() }, method.openLabel))));
     title.focus();
   }
@@ -67,7 +69,10 @@ export function settingsScreen({ onLogout }) {
 
   async function load() {
     try {
-      const { tokens } = await request('GET', '/api/tokens');
+      const { tokens, public_url: publicUrl } = await request('GET', '/api/tokens');
+      server = toolServer(publicUrl);
+      publicNote.hidden = !publicUrl || !tokens?.length;
+      render();
       list.replaceChildren(...(tokens ?? []).map(tokenItem));
       listNote.textContent = tokens?.length ? '' : '만든 토큰이 없습니다.';
     } catch (err) {
@@ -95,9 +100,10 @@ export function settingsScreen({ onLogout }) {
       busy(create, async () => {
         error.textContent = '';
         try {
-          showCreated(await request('POST', '/api/tokens', { name: name.value.trim() }));
+          const token = await request('POST', '/api/tokens', { name: name.value.trim() });
           name.value = '';
-          await load();
+          await load(); // 연결 정보에 넣을 공개 주소를 먼저 안다
+          showCreated(token);
         } catch (err) {
           error.textContent = err.message;
         }
@@ -126,7 +132,7 @@ export function settingsScreen({ onLogout }) {
         form, fresh,
         h('h3', {}, '만든 토큰'),
         h('p', { class: 'hint' }, '연결마다 하나씩 만드세요. 더 쓰지 않거나 기기를 잃어버렸으면 폐기하세요.'),
-        list, listNote),
+        publicNote, list, listNote),
       h('section', {}, h('h2', {}, '연결 방법'), h('ul', { class: 'methods' }, methods.map((method) => method.el))),
       h('section', {}, h('h2', {}, '이 브라우저'), logout)),
     render,

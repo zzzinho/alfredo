@@ -13,6 +13,8 @@ HTTP 요청을 보낼 수 있는 도구라면 연결 토큰 하나로 Alfredo에
 
 - 토큰으로 할 수 있는 일은 기기 조작과 상태 확인뿐. 기기 등록과 삭제, 이름 바꾸기, 토큰 관리에는 웹 로그인 필요
 - 연결마다 토큰 하나씩 생성 권장. 하나를 폐기해도 나머지는 그대로 동작
+- 토큰은 `X-Alfredo-Token` 헤더로 전달. `Authorization: Bearer <토큰>`도 가능하지만, 인터넷에 연 주소에서는 `X-Alfredo-Token`만 사용 가능
+- 서버에 공개 주소(`ALFREDO_PUBLIC_URL`)를 설정하기 전에 만든 토큰은 그 주소에서 거부. 새로 만들어 교체 필요
 - 토큰을 가진 사람은 서버에 닿기만 하면 기기 조작 가능. 공개 저장소나 채팅에 붙여 넣기 금지
 
 ## 세 가지 요청
@@ -27,7 +29,7 @@ TOKEN=내토큰
 조작할 수 있는 기기의 이름 조회
 
 ```bash
-curl "$ALFREDO/api/integrations/devices" -H "Authorization: Bearer $TOKEN"
+curl "$ALFREDO/api/integrations/devices" -H "X-Alfredo-Token: $TOKEN"
 # {"devices":["거실 조명","플러그"]}
 ```
 
@@ -35,7 +37,7 @@ curl "$ALFREDO/api/integrations/devices" -H "Authorization: Bearer $TOKEN"
 
 ```bash
 curl "$ALFREDO/api/integrations/command" \
-  -H "Authorization: Bearer $TOKEN" \
+  -H "X-Alfredo-Token: $TOKEN" \
   -H 'Content-Type: application/json' \
   -d '{"device":"거실 조명","action":"on"}'
 # {"ok":true,"message":"거실 조명 켰습니다"}
@@ -45,7 +47,7 @@ curl "$ALFREDO/api/integrations/command" \
 
 ```bash
 curl -G "$ALFREDO/api/integrations/state" \
-  -H "Authorization: Bearer $TOKEN" \
+  -H "X-Alfredo-Token: $TOKEN" \
   --data-urlencode 'device=거실 조명'
 # {"ok":true,"message":"거실 조명 켜짐, 밝기 80%"}
 ```
@@ -66,11 +68,14 @@ curl -G "$ALFREDO/api/integrations/state" \
 | 문장 | 상태 코드 | 할 일 |
 |---|---|---|
 | "토큰이 올바르지 않습니다…" | 401 | 토큰을 새로 만들어 교체 |
+| "요청이 너무 많습니다…" | 429 | 요청 간격 늘리기. 토큰마다 한꺼번에 60번까지, 1초에 1번씩 회복 |
 | "기기를 찾을 수 없습니다" | 404 | 웹 화면의 기기 이름과 맞추기 |
 | "이 기기에서 할 수 없는 조작입니다" | 422 | 기기가 받는 조작으로 변경 |
 | "기기가 꺼져 있거나 연결이 끊겼습니다" | 503 | 기기의 전원과 네트워크 확인 |
 | "Matter 컨트롤러에 연결되어 있지 않습니다" | 503 | 서버 쪽 컨트롤러 확인 |
 | "…명령이 늦게 실행될 수 있습니다" | 504 | [아래 설명](#오프라인과-늦게-실행되는-명령) 참고 |
+
+인터넷에 연 주소에서는 앞단 게이트웨이가 먼저 거부할 수 있음. 이때 응답은 위 모양이 아니며, 토큰을 새로 만들면 해결.
 
 전체 오류와 필드는 [API.md](API.md) 참고.
 

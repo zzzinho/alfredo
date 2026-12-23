@@ -17,6 +17,10 @@ gateway: {}
 #  namespace: gateway-system
 #  sectionName: https
 
+# 외부 도구가 인터넷에서 쓰는 주소. 예: https://alfredo-api.example.com
+# 비우면 쓰지 않는다. 경로를 여는 HTTPRoute 와 토큰 검사는 차트가 만들지 않는다. docs/kubernetes.md 를 본다
+publicUrl: ""
+
 # 필수. 앱에 접속할 수 있는 파드. NetworkPolicy 의 from 에 그대로 들어가고, 나머지 연결은 모두 막힌다
 # 보통 위 Gateway 의 파드다. 라벨은 kubectl get pods --show-labels 로 확인한다
 ingressFrom: []

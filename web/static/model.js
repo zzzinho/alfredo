@@ -122,7 +122,7 @@ export function curlExamples({ origin, token, devices }) {
   const target = switchable.find((d) => d.online) ?? switchable[0];
   const device = target?.name ?? '거실 조명';
   const action = target ? switchAction(target, true) : 'on';
-  const auth = `  -H ${shellQuote(`Authorization: Bearer ${token ?? '내토큰'}`)}`;
+  const auth = `  -H ${shellQuote(`X-Alfredo-Token: ${token ?? '내토큰'}`)}`;
   return {
     command: [
       `curl ${shellQuote(`${origin}/api/integrations/command`)}`,

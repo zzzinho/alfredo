@@ -34,7 +34,7 @@ Matter 통신은 [matterjs-server](https://github.com/matter-js/matterjs-server)
 ## 먼저 알아 둘 보안
 
 > [!WARNING]
-> - **인터넷에 직접 공개 금지**: 공유기에서 포트를 열지 말고, 집 밖에서는 VPN으로 접속
+> - **인터넷에 직접 공개 금지**: 공유기에서 포트를 열지 말고, 집 밖에서는 VPN으로 접속. 외부 도구 API만 여는 방법은 [쿠버네티스 문서](docs/kubernetes.md#외부-도구-api만-인터넷에-열기) 참고
 > - **긴 비밀번호 필요**: 비밀번호 하나로 모든 기기의 조작과 삭제 가능
 > - **실제 기기에는 Matter 컨트롤러를 유닉스 소켓으로만 열기**: 컨트롤러 API에 인증 없음. TCP로 열면 `127.0.0.1`이어도 그 컴퓨터의 브라우저에서 연 웹 페이지가 기기를 조작할 수 있음
 > - **데이터 폴더와 컨트롤러 저장소는 비밀**: 컨트롤러 저장소에 기기를 조작하는 키 포함. 공유와 커밋 금지
@@ -114,11 +114,11 @@ ALFREDO_MATTER_URL=unix://$HOME/.alfredo/matter.sock \
 
 ## 다른 도구에서 조작하기
 
-웹 화면의 **설정**에서 만든 토큰을 `Authorization` 헤더에 넣어 요청. 토큰의 권한은 기기 조회와 조작뿐. `device`에는 웹 화면에 보이는 기기 이름 사용.
+웹 화면의 **설정**에서 만든 토큰을 `X-Alfredo-Token` 헤더에 넣어 요청. 토큰의 권한은 기기 조회와 조작뿐. `device`에는 웹 화면에 보이는 기기 이름 사용.
 
 ```bash
 curl http://127.0.0.1:8090/api/integrations/command \
-  -H "Authorization: Bearer 내토큰" \
+  -H "X-Alfredo-Token: 내토큰" \
   -H "Accept: text/plain" \
   -d '{"device":"Virtual plug","action":"on"}'
 ```
@@ -134,8 +134,9 @@ curl http://127.0.0.1:8090/api/integrations/command \
 | `ALFREDO_PASSWORD` | 없음 (필수) | 웹 화면의 비밀번호 |
 | `ALFREDO_ADDR` | `127.0.0.1:8090` | 여는 주소. 다른 기기에서 접속하려면 `0.0.0.0:8090` |
 | `ALFREDO_MATTER_URL` | `ws://127.0.0.1:5580/ws` | Matter 컨트롤러의 주소. 실제 기기에는 `unix:///절대/경로.sock` 사용 |
-| `ALFREDO_DATA_DIR` | `data` | 기기 이름과 토큰의 해시, 등록에 쓴 페어링 코드의 해시를 저장하는 폴더 |
+| `ALFREDO_DATA_DIR` | `data` | 기기 이름과 토큰의 해시, 등록에 쓴 페어링 코드의 해시, 토큰 서명 키를 저장하는 폴더 |
 | `ALFREDO_SECURE_COOKIE` | `false` | HTTPS로만 접속하면 `true` |
+| `ALFREDO_PUBLIC_URL` | 없음 | 외부 도구가 인터넷에서 쓰는 주소. 예: `https://alfredo-api.example.com`. 포트와 경로 없이 입력. [게이트웨이 설정](docs/kubernetes.md#외부-도구-api만-인터넷에-열기) 필요 |
 
 - `0.0.0.0`으로 열면 같은 네트워크의 누구나 로그인 화면에 접근 가능. HTTP는 암호화되지 않으므로 믿을 수 있는 집 네트워크나 VPN 안에서만 사용
 - 서버 재시작 시 웹 로그인 다시 필요. 토큰과 기기 이름은 유지

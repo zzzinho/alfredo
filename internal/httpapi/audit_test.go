@@ -57,6 +57,8 @@ func TestAuditLog(t *testing.T) {
 			`WARN 외부 도구 인증 실패 route="POST /api/integrations/command" reason="토큰 없음" peer=192.0.2.1`},
 		{"틀린 토큰", "POST", command, "", "Authorization: Bearer guess",
 			`WARN 외부 도구 인증 실패 route="POST /api/integrations/command" reason="토큰 틀림" peer=192.0.2.1`},
+		{"X-Alfredo-Token 의 틀린 토큰", "POST", command, "", "X-Alfredo-Token: guess",
+			`WARN 외부 도구 인증 실패 route="POST /api/integrations/command" reason="토큰 틀림" peer=192.0.2.1`},
 		{"로그인", "POST", "/api/login", `{"password":"` + testPassword + `"}`, "",
 			`INFO 웹 로그인 성공 peer=192.0.2.1`},
 		{"틀린 비밀번호", "POST", "/api/login", `{"password":"guess"}`, "",
@@ -144,8 +146,8 @@ func TestAuditLogGroupsRepeats(t *testing.T) {
 			[]string{line("WARN", failed, ""), line("WARN", failed, "repeated=1 within=1m0s "), line("WARN", failed, "repeated=500 within=1m0s ")}},
 		{"조용해진 뒤의 실패는 다시 바로 남긴다", "Authorization: Bearer guess", time.Minute, []int{1, 1},
 			[]string{line("WARN", failed, ""), line("WARN", failed, "")}},
-		{"조회는 1시간마다 묶는다", "", time.Hour, []int{360},
-			[]string{line("INFO", read, ""), line("INFO", read, "repeated=359 within=1h0m0s ")}},
+		{"조회는 1시간마다 묶는다", "", time.Hour, []int{60},
+			[]string{line("INFO", read, ""), line("INFO", read, "repeated=59 within=1h0m0s ")}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -211,6 +213,7 @@ func TestAuditLogCountsConcurrentRequests(t *testing.T) {
 		for range workers {
 			wg.Go(func() {
 				for range each {
+					time.Sleep(2 * workers * requestEvery) // 요청 제한에 걸리지 않게 쉰다
 					do(h, "GET", "/api/integrations/devices", "", "Authorization: Bearer guess")
 					do(h, "GET", "/api/integrations/devices", "", auth)
 					do(h, "POST", "/api/integrations/command", `{"device":"1-1","action":"on"}`, auth)

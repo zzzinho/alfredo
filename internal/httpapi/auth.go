@@ -8,7 +8,6 @@ import (
 	"encoding/base64"
 	"net/http"
 	"net/netip"
-	"strconv"
 	"sync"
 	"time"
 )
@@ -140,9 +139,7 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) error {
 	ok, wait := s.logins.check(clientKey(r), body.Password)
 	if wait > 0 {
 		s.loginFailures.add(r, "reason", "실패가 이어져 확인하지 않음")
-		seconds := strconv.Itoa(int((wait + time.Second - 1) / time.Second))
-		w.Header().Set("Retry-After", seconds)
-		return &apiError{http.StatusTooManyRequests, "로그인 실패가 이어졌습니다. " + seconds + "초 뒤 다시 시도해 주세요"}
+		return tooManyRequests(w, wait, "로그인 실패가 이어졌습니다")
 	}
 	if !ok {
 		s.loginFailures.add(r, "reason", "비밀번호 틀림")

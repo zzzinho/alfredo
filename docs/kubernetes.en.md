@@ -43,6 +43,7 @@ ingressFrom:
 | `ingressFrom` | Yes | The pods that can connect to Alfredo, in the format of a NetworkPolicy `from` list |
 | `nodeSelector` | No | The node to run both pods on. Set it if some nodes are on another network, or if your volumes are tied to one node |
 | `host`, `gateway` | No | The HTTPS host name for the web UI and the Gateway that handles it. Without `host`, the chart creates no HTTPRoute |
+| `publicUrl` | No | The address that external tools use from the internet. See [below](#expose-only-the-external-tool-api-to-the-internet) |
 | `storageClassName` | No | The cluster's default StorageClass is used if this is empty |
 
 `ingressFrom` usually selects the pods of your `gateway`. Their labels depend on the Gateway implementation, so check them with `kubectl get pods -A --show-labels`. Pods that are not on the list cannot connect to Alfredo, and Alfredo cannot open any outgoing connection.
@@ -76,6 +77,110 @@ To change the controller version, set `matterImage`. Back up first, because you 
 
 The address `http://<node IP>:18090` no longer exists. Change any tool that uses it to the HTTPS address. To roll back, apply the old chart again.
 
+## Expose only the external tool API to the internet
+
+This setup keeps the web UI and login on your private network and opens only the three paths of the external tool API. The gateway checks each token's signature first, so forged tokens never reach Alfredo. The chart only sets the public address. You create the gateway resources below yourself.
+
+> [!WARNING]
+> If you route the whole public host to Alfredo, the login page is on the internet too. Open only the three paths, with `Exact` matches, and do not put the public host in the chart's `host` value.
+
+1. Set `publicUrl: https://alfredo-api.example.com` in your values, add the public gateway's pods to `ingressFrom`, and apply the chart.
+2. Read the public key (JWKS) from the startup log. It is not a secret. Copy from `{"keys":` to the end of the line.
+
+   ```bash
+   kubectl -n alfredo logs deploy/alfredo-app | grep JWKS
+   ```
+
+3. Set up the paths and the token check on your gateway. The example below is for Istio. Put the value from step 2 in `jwks`.
+4. Create new tokens in the web UI and give them to your tools. Tokens created before you set the public address have no signature, so the gateway rejects them.
+
+```yaml
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: alfredo-public
+  namespace: alfredo
+spec:
+  parentRefs:
+    - {name: public-gateway, namespace: istio-system, sectionName: https}
+  hostnames: [alfredo-api.example.com]
+  rules:
+    - matches:
+        - {method: GET, path: {type: Exact, value: /api/integrations/devices}}
+        - {method: GET, path: {type: Exact, value: /api/integrations/state}}
+        - {method: POST, path: {type: Exact, value: /api/integrations/command}}
+      backendRefs:
+        - {name: alfredo, port: 80}
+---
+apiVersion: security.istio.io/v1
+kind: RequestAuthentication
+metadata:
+  name: alfredo-public
+  namespace: istio-system
+spec:
+  targetRefs:
+    - {group: gateway.networking.k8s.io, kind: Gateway, name: public-gateway}
+  jwtRules:
+    - issuer: alfredo
+      audiences: [alfredo-api.example.com]
+      fromHeaders:
+        - name: X-Alfredo-Token
+      forwardOriginalToken: true
+      jwks: '{"keys":[...]}'
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: alfredo-public
+  namespace: istio-system
+spec:
+  targetRefs:
+    - {group: gateway.networking.k8s.io, kind: Gateway, name: public-gateway}
+  action: DENY
+  rules:
+    - from:
+        - source:
+            notRequestPrincipals: ["alfredo/*"]
+      to:
+        - operation:
+            hosts: ["alfredo-api.example.com*"]
+    - to:
+        - operation:
+            hosts: ["alfredo-api.example.com*"]
+            notPaths:
+              - /api/integrations/devices
+              - /api/integrations/state
+              - /api/integrations/command
+```
+
+- The gateway must check the signature, `iss` (`alfredo`), and `aud` (the public host) of `X-Alfredo-Token`.
+- `RequestAuthentication` alone lets requests without a token through. You need the `AuthorizationPolicy` too.
+- The second rule blocks every other path even if someone widens the route by mistake. The `*` at the end of `hosts` also covers a Host with `:443` or a trailing dot.
+- Without `forwardOriginalToken: true`, Istio removes the header after the check and every request gets 401.
+
+Then check from a network outside your home. `/` and `/api/login` must return 404 or 403, and `/api/integrations/devices` without a token must return 403.
+
+### Delete a token
+
+Open **설정** (Settings) in the web UI and press **폐기** (Revoke). Alfredo rejects the token with 401 at once, and the gateway needs no change. Tokens do not expire, so delete the ones you no longer use.
+
+### Replace the signing key
+
+The private key is `signing-key.json` on the `alfredo-data` volume. If it leaks, forged tokens pass the gateway. Alfredo still rejects them, but you lose the first check, so replace the key.
+
+1. Delete the key file and restart. The image has no shell, so use a temporary container.
+
+   ```bash
+   pod=$(kubectl -n alfredo get pod -l app.kubernetes.io/name=alfredo-app -o name)
+   kubectl -n alfredo debug -it "$pod" --image=busybox --target=alfredo -- rm /proc/1/root/data/signing-key.json
+   kubectl -n alfredo rollout restart deploy/alfredo-app
+   ```
+
+2. Put the new JWKS from the log on the gateway. From then on, the public address rejects every token created earlier.
+3. Create a new token for each tool in the web UI and delete the old ones.
+
+If the key has not leaked, you can avoid downtime. Keep both the old and the new key in the `keys` array until step 3 is done, then remove the old one. If you change the public host, `aud` changes too, so you have to create new tokens.
+
 ## Operating notes
 
 - **Back up the volume yourself.** The chart has no backup. If you lose the `alfredo-matter` volume, you have to pair every device again. Save a copy after you add or remove a device. Anyone with this copy can control your devices, so keep it secret.
@@ -96,6 +201,7 @@ Run `kubectl -n alfredo logs deploy/alfredo-app`. The cluster rotates and delete
 | `외부 도구 조작` | An external tool sent a command | Every request |
 | `외부 도구 조회` | An external tool read devices or state | The first request at once, then a count every hour |
 | `외부 도구 인증 실패` | A request had no token or a wrong token | The first failure at once, then a count every minute |
+| `외부 도구 요청 제한` | A token sent too many requests and got 429 | The first request at once, then a count every minute |
 | `웹 로그인 성공`, `웹 로그인 실패` | Web login succeeded or failed | Every success. Failures are counted like the row above |
 | `연결 토큰 만들기`, `연결 토큰 지우기` | A token was created or deleted | Every time |
 | `기기 등록 시작`, `기기 삭제` | Pairing started, or a device was removed | Every time |

@@ -18,6 +18,9 @@ type Config struct {
 	Password     string
 	TokensPath   string
 	SecureCookie bool // HTTPS 로만 접속할 때 켠다
+
+	PublicURL      string // 외부 도구가 인터넷에서 쓰는 주소. 비우면 토큰에 서명하지 않는다
+	SigningKeyPath string // PublicURL 이 있을 때만 쓴다
 }
 
 type server struct {
@@ -28,9 +31,11 @@ type server struct {
 	logins       *loginGate
 	sessions     *sessionStore
 	tokens       *tokenStore
+	signer       *tokenSigner // 공개 주소가 없으면 nil
 
 	loginFailures *repeatLog
 	tokenFailures *repeatLog
+	tokenLimited  *repeatLog
 	reads         *repeatLog
 }
 
@@ -43,6 +48,16 @@ func New(cfg Config) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
+	var signer *tokenSigner
+	if cfg.PublicURL != "" {
+		host, err := parsePublicURL(cfg.PublicURL)
+		if err != nil {
+			return nil, err
+		}
+		if signer, err = newTokenSigner(host, cfg.SigningKeyPath); err != nil {
+			return nil, err
+		}
+	}
 	s := &server{
 		home:         cfg.Home,
 		static:       cfg.Static,
@@ -51,9 +66,11 @@ func New(cfg Config) (http.Handler, error) {
 		logins:       newLoginGate(cfg.Password),
 		sessions:     newSessionStore(),
 		tokens:       tokens,
+		signer:       signer,
 
 		loginFailures: newRepeatLog(slog.LevelWarn, "웹 로그인 실패", failureEvery),
 		tokenFailures: newRepeatLog(slog.LevelWarn, "외부 도구 인증 실패", failureEvery),
+		tokenLimited:  newRepeatLog(slog.LevelWarn, "외부 도구 요청 제한", failureEvery),
 		reads:         newRepeatLog(slog.LevelInfo, "외부 도구 조회", readEvery),
 	}
 	for _, rt := range s.routes() {
@@ -112,7 +129,7 @@ func (s *server) routes() []route {
 
 func (s *server) handle(rt route) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		r, err := s.authorize(rt.access, r)
+		r, err := s.authorize(w, rt.access, r)
 		if err == nil {
 			err = rt.handler(w, r)
 		}
@@ -123,13 +140,13 @@ func (s *server) handle(rt route) http.HandlerFunc {
 }
 
 // authorize 는 토큰으로 온 요청이면 어느 토큰인지 담은 요청을 돌려준다.
-func (s *server) authorize(a access, r *http.Request) (*http.Request, error) {
+func (s *server) authorize(w http.ResponseWriter, a access, r *http.Request) (*http.Request, error) {
 	switch a {
 	case public:
 		return r, nil
 	case tokenOnly:
-		raw := bearerToken(r)
-		t, ok := s.tokens.authenticate(raw)
+		raw := requestToken(r)
+		t, wait, ok := s.tokens.authenticate(raw)
 		if !ok {
 			reason := "토큰 틀림"
 			if raw == "" {
@@ -138,7 +155,12 @@ func (s *server) authorize(a access, r *http.Request) (*http.Request, error) {
 			s.tokenFailures.add(r, "route", r.Pattern, "reason", reason)
 			return r, &apiError{http.StatusUnauthorized, "토큰이 올바르지 않습니다. 웹 UI에서 새 토큰을 만들어 주세요"}
 		}
-		return withToken(r, t), nil
+		r = withToken(r, t)
+		if wait > 0 {
+			s.tokenLimited.add(r, append(tokenAttrs(r), "route", r.Pattern)...)
+			return r, tooManyRequests(w, wait, "요청이 너무 많습니다")
+		}
+		return r, nil
 	default:
 		if s.session(r) == nil {
 			return r, errNotLoggedIn

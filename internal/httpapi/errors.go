@@ -5,7 +5,9 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/zzzinho/alfredo/internal/home"
 )
@@ -22,6 +24,12 @@ var (
 	errNotLoggedIn      = &apiError{http.StatusUnauthorized, "로그인이 필요합니다"}
 	errMethodNotAllowed = &apiError{http.StatusMethodNotAllowed, "이 경로에서 받지 않는 메서드입니다"}
 )
+
+func tooManyRequests(w http.ResponseWriter, wait time.Duration, reason string) error {
+	seconds := strconv.Itoa(int((wait + time.Second - 1) / time.Second))
+	w.Header().Set("Retry-After", seconds)
+	return &apiError{http.StatusTooManyRequests, reason + ". " + seconds + "초 뒤 다시 시도해 주세요"}
+}
 
 var homeErrors = []struct {
 	target error

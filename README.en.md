@@ -34,7 +34,7 @@ Not available yet: door lock control, rooms and scenes, automations, pairing a n
 ## Security: read this first
 
 > [!WARNING]
-> - **Do not expose Alfredo to the internet.** Do not forward a port on your router. Use a VPN when you are away from home.
+> - **Do not expose Alfredo to the internet.** Do not forward a port on your router. Use a VPN when you are away from home. To open only the API for external tools, see [Deploy to Kubernetes](docs/kubernetes.en.md#expose-only-the-external-tool-api-to-the-internet).
 > - **Choose a long password.** This one password can control and remove every device.
 > - **With real devices, open the Matter controller on a Unix socket only.** The controller's API has no authentication. If it listens on TCP, even on `127.0.0.1`, a web page open in a browser on that computer can control your devices.
 > - **Keep the data folder and the controller storage secret.** The controller storage holds the keys that control your devices. Do not share or commit either folder.
@@ -114,11 +114,11 @@ Set up a new Wi-Fi device in its own app first. Then get a new pairing code from
 
 ## Control devices from other tools
 
-Create a token under **설정** (Settings) in the web UI and send it in the `Authorization` header. A token can only read and control devices. For `device`, use the name shown in the web UI.
+Create a token under **설정** (Settings) in the web UI and send it in the `X-Alfredo-Token` header. A token can only read and control devices. For `device`, use the name shown in the web UI.
 
 ```bash
 curl http://127.0.0.1:8090/api/integrations/command \
-  -H "Authorization: Bearer YOUR_TOKEN" \
+  -H "X-Alfredo-Token: YOUR_TOKEN" \
   -H "Accept: text/plain" \
   -d '{"device":"Virtual plug","action":"on"}'
 ```
@@ -136,8 +136,9 @@ These guides are in Korean:
 | `ALFREDO_PASSWORD` | none (required) | Password for the web UI |
 | `ALFREDO_ADDR` | `127.0.0.1:8090` | Listen address. Use `0.0.0.0:8090` to connect from other devices |
 | `ALFREDO_MATTER_URL` | `ws://127.0.0.1:5580/ws` | Matter controller address. Use `unix:///absolute/path.sock` with real devices |
-| `ALFREDO_DATA_DIR` | `data` | Folder for device names, token hashes, and hashes of the pairing codes used |
+| `ALFREDO_DATA_DIR` | `data` | Folder for device names, token hashes, hashes of the pairing codes used, and the token signing key |
 | `ALFREDO_SECURE_COOKIE` | `false` | Set to `true` if you connect over HTTPS only |
+| `ALFREDO_PUBLIC_URL` | none | The address that external tools use from the internet, such as `https://alfredo-api.example.com`, without a port or path. It needs a [gateway setup](docs/kubernetes.en.md#expose-only-the-external-tool-api-to-the-internet) |
 
 - With `0.0.0.0`, anyone on the same network can reach the login page. HTTP is not encrypted, so use it only on a home network you trust or inside a VPN.
 - You have to log in again after the server restarts. Tokens and device names are kept.

@@ -23,7 +23,7 @@
 | 다른 사이트에서 온 요청 | 403 |
 | 받지 않는 메서드 | 405 |
 | 본문이 64KB 초과 | 413 |
-| 로그인 실패가 이어짐 | 429 + `Retry-After` |
+| 로그인 실패가 이어짐, 토큰 하나의 요청이 너무 많음 | 429 + `Retry-After` |
 | 그 밖의 오류 | 500 |
 
 ## 인증
@@ -31,9 +31,22 @@
 | 대상 | 방법 | 닿는 경로 |
 |---|---|---|
 | 웹 UI | 비밀번호 하나로 로그인한 세션 쿠키 `alfredo_session` (`HttpOnly`, `SameSite=Lax`) | 아래 "웹 UI" 전체 |
-| 외부 도구 | 연결 토큰 `Authorization: Bearer <토큰>` | `/api/integrations/*`만 |
+| 외부 도구 | 연결 토큰 `X-Alfredo-Token: <토큰>` 또는 `Authorization: Bearer <토큰>` | `/api/integrations/*`만 |
+
+`X-Alfredo-Token`이 있으면 비어 있거나 틀려도 `Authorization`은 보지 않음. 게이트웨이가 검사한 토큰과 서버가 믿는 토큰이 같아야 하기 때문.
 
 연결 토큰은 32바이트 난수이고 서버에는 SHA-256 해시만 저장. 원문은 만들 때 한 번만 표시.
+`ALFREDO_PUBLIC_URL`이 있으면 새 토큰은 같은 크기의 난수를 담은 ES256 JWT. 서명은 앞단 게이트웨이가 가짜 토큰을 거르는 용도이고, 서버의 기준은 이때도 저장된 해시뿐. 그래서 지운 토큰은 서명이 맞아도 바로 401. 만료 시각은 없음.
+
+| JWT 필드 | 값 |
+|---|---|
+| header | `alg: ES256`, `typ: JWT`, `kid` |
+| `iss` | `alfredo` |
+| `aud` | `[공개 주소의 호스트]` |
+| `sub` | 토큰 ID |
+| `iat` | 만든 시각 |
+| `jti` | 256비트 난수 |
+
 연결 토큰으로는 등록, 삭제, 이름 바꾸기, 토큰 관리 불가.
 
 인증 없이 닿는 경로: `GET /healthz`, 정적 파일(`/`, `/app.js`, `/alfredo.shortcut` 등), `POST /api/login`.
@@ -50,7 +63,7 @@
 | `PATCH /api/devices/{id}` | `{"name"}` | 200 `Device` |
 | `DELETE /api/nodes/{node_id}` | 없음 | 200 `{"ok":true}`. 그 노드의 기기 모두 삭제 |
 | `POST /api/commissions` | `{"code"}` (수동 코드 또는 `MT:` QR 문자열) | 202 `Commission`. 진행은 SSE로 전달. 시작 전 확인은 아래 참고 |
-| `GET /api/tokens` | 없음 | `{"tokens":[{"id","name","created_at","last_used_at"}]}`. 쓴 적이 없으면 `last_used_at`은 `null` |
+| `GET /api/tokens` | 없음 | `{"tokens":[{"id","name","created_at","last_used_at"}]}`. 쓴 적이 없으면 `last_used_at`은 `null`. `ALFREDO_PUBLIC_URL`이 있으면 `public_url`도 포함 |
 | `POST /api/tokens` | `{"name"}` | 201 `{"id","name","created_at","token"}` |
 | `DELETE /api/tokens/{id}` | 없음 | 200 `{"ok":true}` |
 
@@ -91,6 +104,7 @@
 
 HTTP 상태 코드를 볼 수 없는 도구도 있으므로 응답 본문만으로 결과 확인 가능. iPhone의 단축어 앱이 그런 도구([조사](research/03-ios-shortcuts.md)).
 도구가 오래 기다리지 않도록 서버는 기기 응답을 5초까지만 대기.
+요청은 토큰마다 한꺼번에 60번까지 가능하고 1초에 1번씩 회복. 세 경로를 합쳐서 세며, 넘으면 기기에 보내지 않고 429 응답. 서버를 다시 시작하면 처음부터 다시 계산.
 
 | 메서드와 경로 | 요청 | 응답 |
 |---|---|---|

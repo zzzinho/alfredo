@@ -131,7 +131,7 @@ func (s *server) logRead(next func(http.ResponseWriter, *http.Request) error) fu
 // logCommand 의 d 는 기기를 찾지 못했으면 빈 값이다. 그때는 요청에 적힌 이름을 남긴다.
 func logCommand(r *http.Request, d home.Device, requested string, cmd home.Command, err error) {
 	// 도구의 입력 칸을 헷갈려 토큰을 기기나 동작에 넣었을 수 있다.
-	hideToken := func(s string) string { return logText(strings.ReplaceAll(s, bearerToken(r), "***")) }
+	hideToken := func(s string) string { return logText(strings.ReplaceAll(s, requestToken(r), "***")) }
 	attrs := append(tokenAttrs(r),
 		"device", hideToken(cmp.Or(d.Name, requested)), "device_id", d.ID, "action", hideToken(string(cmd.Action)))
 	if cmd.Value != nil {

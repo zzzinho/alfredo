@@ -53,6 +53,9 @@ func run(ctx context.Context) error {
 		Password:     password,
 		TokensPath:   filepath.Join(dataDir, "tokens.json"),
 		SecureCookie: os.Getenv("ALFREDO_SECURE_COOKIE") == "true",
+
+		PublicURL:      os.Getenv("ALFREDO_PUBLIC_URL"),
+		SigningKeyPath: filepath.Join(dataDir, "signing-key.json"),
 	})
 	if err != nil {
 		return err

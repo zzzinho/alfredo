@@ -41,7 +41,7 @@ perl -Mutf8 -CSD -0777 -ne '
 other_urls=$(grep -Eo 'https?://[^<"[:space:]]+' <<<"$xml" | grep -Fxv -e http://www.apple.com/DTDs/PropertyList-1.0.dtd || true)
 [[ -z $other_urls ]] || fail "주소가 있습니다: $other_urls"
 for private in "$(id -un)" "$(id -F)" "$(scutil --get LocalHostName 2>/dev/null || true)" alfredo; do
-	[[ -z $private ]] || ! grep -Fqi -- "$private" <<<"$xml" || fail "원본에 '$private' 가 있습니다"
+	[[ -z $private ]] || ! grep -Fqi -- "$private" <<<"${xml//X-Alfredo-Token/}" || fail "원본에 '$private' 가 있습니다"
 done
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/sign-shortcut.XXXXXX")

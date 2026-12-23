@@ -113,3 +113,27 @@ export function parsePairingCode(text) {
   const digits = compact.replaceAll('-', '');
   return /^(\d{11}|\d{21})$/.test(digits) ? digits : null;
 }
+
+const shellQuote = (text) => `'${text.replaceAll("'", `'\\''`)}'`;
+
+// 바로 붙여 넣어 실행하는 curl 예시. 켜고 끌 수 있는 기기가 없으면 자리 표시 이름을 쓴다.
+export function curlExamples({ origin, token, devices }) {
+  const switchable = devices.filter((d) => switchAction(d, true)).sort(byKindThenName);
+  const target = switchable.find((d) => d.online) ?? switchable[0];
+  const device = target?.name ?? '거실 조명';
+  const action = target ? switchAction(target, true) : 'on';
+  const auth = `  -H ${shellQuote(`Authorization: Bearer ${token ?? '내토큰'}`)}`;
+  return {
+    command: [
+      `curl ${shellQuote(`${origin}/api/integrations/command`)}`,
+      auth,
+      `  -H 'Content-Type: application/json'`,
+      `  -d ${shellQuote(JSON.stringify({ device, action }))}`,
+    ].join(' \\\n'),
+    state: [
+      `curl -G ${shellQuote(`${origin}/api/integrations/state`)}`,
+      auth,
+      `  --data-urlencode ${shellQuote(`device=${device}`)}`,
+    ].join(' \\\n'),
+  };
+}

@@ -7,7 +7,7 @@ import (
 	"github.com/zzzinho/alfredo/internal/home"
 )
 
-func TestShortcutCommand(t *testing.T) {
+func TestIntegrationCommand(t *testing.T) {
 	tests := []struct {
 		name, body string
 		executed   string // 기기가 받은 명령. 빈 값이면 받지 않아야 한다
@@ -29,7 +29,7 @@ func TestShortcutCommand(t *testing.T) {
 			fake := newFakeHome()
 			h := newHandler(t, fake)
 			_, auth := issueToken(t, h, login(t, h))
-			w := do(h, "POST", "/api/shortcuts/command", tt.body, auth, "Accept: text/plain")
+			w := do(h, "POST", "/api/integrations/command", tt.body, auth, "Accept: text/plain")
 			checkResponse(t, w, tt.status, tt.message)
 			var want []string
 			if tt.executed != "" {
@@ -42,10 +42,10 @@ func TestShortcutCommand(t *testing.T) {
 	}
 }
 
-func TestShortcutResponseFormat(t *testing.T) {
+func TestIntegrationResponseFormat(t *testing.T) {
 	const (
-		found   = "/api/shortcuts/state?device=1-1"
-		missing = "/api/shortcuts/state?device=9-9"
+		found   = "/api/integrations/state?device=1-1"
+		missing = "/api/integrations/state?device=9-9"
 	)
 	tests := []struct {
 		name, target, accept, contentType string
@@ -58,7 +58,7 @@ func TestShortcutResponseFormat(t *testing.T) {
 		{"JSON 을 먼저 적으면 JSON", found, "application/json, text/plain, */*", "application/json; charset=utf-8", 200, `{"ok":true,"message":"거실 조명 켜짐, 밝기 80%"}`},
 		{"오류도 JSON", missing, "*/*", "application/json; charset=utf-8", 404, `{"ok":false,"message":"기기를 찾을 수 없습니다"}`},
 		{"오류도 문장만", missing, "text/plain", "text/plain; charset=utf-8", 404, "기기를 찾을 수 없습니다"},
-		{"없는 경로도 문장만", "/api/shortcuts/nope", "text/plain", "text/plain; charset=utf-8", 404, "없는 API 경로입니다"},
+		{"없는 경로도 문장만", "/api/integrations/nope", "text/plain", "text/plain; charset=utf-8", 404, "없는 API 경로입니다"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -73,7 +73,7 @@ func TestShortcutResponseFormat(t *testing.T) {
 	}
 }
 
-func TestShortcutState(t *testing.T) {
+func TestIntegrationState(t *testing.T) {
 	tests := []struct {
 		name   string
 		online bool
@@ -97,25 +97,25 @@ func TestShortcutState(t *testing.T) {
 			fake.devices = []home.Device{{ID: "5-1", Name: "기기", Online: tt.online, State: tt.state}}
 			h := newHandler(t, fake)
 			_, auth := issueToken(t, h, login(t, h))
-			checkResponse(t, do(h, "GET", "/api/shortcuts/state?device=5-1", "", auth, "Accept: text/plain"), 200, tt.want)
+			checkResponse(t, do(h, "GET", "/api/integrations/state?device=5-1", "", auth, "Accept: text/plain"), 200, tt.want)
 		})
 	}
 }
 
-func TestShortcutDevicesListsOnlyControllable(t *testing.T) {
+func TestIntegrationDevicesListsOnlyControllable(t *testing.T) {
 	h := newHandler(t, newFakeHome())
 	_, auth := issueToken(t, h, login(t, h))
-	checkResponse(t, do(h, "GET", "/api/shortcuts/devices", "", auth), 200, `{"devices":["거실 조명"]}`)
+	checkResponse(t, do(h, "GET", "/api/integrations/devices", "", auth), 200, `{"devices":["거실 조명"]}`)
 }
 
 // 끊긴 것은 컨트롤러인데 기기 탓으로 말하면 사용자가 엉뚱한 곳을 고친다.
-func TestShortcutsBlameControllerWhenItIsDown(t *testing.T) {
+func TestIntegrationsBlameControllerWhenItIsDown(t *testing.T) {
 	tests := []struct {
 		name, method, target, body string
 	}{
-		{"아는 기기의 상태", "GET", "/api/shortcuts/state?device=1-1", ""},
-		{"서버를 다시 켠 뒤라 아직 모르는 기기의 상태", "GET", "/api/shortcuts/state?device=9-9", ""},
-		{"서버를 다시 켠 뒤라 아직 모르는 기기의 조작", "POST", "/api/shortcuts/command", `{"device":"9-9","action":"on"}`},
+		{"아는 기기의 상태", "GET", "/api/integrations/state?device=1-1", ""},
+		{"서버를 다시 켠 뒤라 아직 모르는 기기의 상태", "GET", "/api/integrations/state?device=9-9", ""},
+		{"서버를 다시 켠 뒤라 아직 모르는 기기의 조작", "POST", "/api/integrations/command", `{"device":"9-9","action":"on"}`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

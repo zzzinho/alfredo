@@ -248,14 +248,32 @@ dialog .toast { bottom: calc(20px + env(safe-area-inset-bottom)); }
 .aside { border-top: 1px solid var(--line); padding-top: 18px; display: grid; gap: 6px; }
 .screen-form section { display: grid; gap: 8px; }
 .screen-form section > .plain { justify-self: start; }
-.steps { display: grid; gap: 24px; list-style: none; counter-reset: step; margin-top: 10px; }
+.screen-form section > :is(form, h3) { margin-top: 10px; }
+.steps { display: grid; gap: 24px; list-style: none; counter-reset: step; }
 .steps > li { position: relative; display: grid; gap: 8px; padding-left: 36px; counter-increment: step; }
 .steps > li::before { content: counter(step); position: absolute; left: 0; top: -1px; width: 24px; height: 26px; display: grid; place-items: center; background: var(--ink); color: var(--bg); border-radius: 5px; font-weight: 700; font-size: .88rem; }
 .steps a.secondary { justify-self: start; }
 .fresh:empty { display: none; }
-.fresh summary { padding: 6px 0; color: var(--muted); font-size: .88rem; cursor: pointer; }
-.fresh details .copy { margin-top: 8px; }
-.fresh { display: grid; gap: 8px; padding: 12px; border: 2px solid var(--power); border-radius: 8px; }
+.fresh { display: grid; gap: 14px; margin: 6px 0 10px; padding: 14px; border: 2px solid var(--power); border-radius: 8px; }
+.fresh h3:focus { outline: none; }
+.credential { display: grid; gap: 6px; padding-top: 12px; border-top: 1px solid var(--line); }
+.link { min-height: 44px; justify-self: start; text-align: start; font-weight: 650; text-decoration: underline; text-underline-offset: 3px; }
+a.link { display: inline-flex; align-items: center; color: var(--ink); }
+.methods { border-bottom: 1px solid var(--line); }
+.methods > li { border-top: 1px solid var(--line); }
+.methods summary { display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 10px 0; list-style: none; cursor: pointer; }
+.methods summary::-webkit-details-marker { display: none; }
+.methods summary > span { flex: 1; }
+.methods summary :is(strong, .hint) { display: block; }
+.methods summary .icon { flex: none; width: 24px; height: 24px; transition: transform .18s; }
+.methods details[open] summary .icon { transform: rotate(90deg); }
+.guide { display: grid; gap: 16px; padding: 6px 0 24px; }
+.code { display: grid; gap: 8px; }
+.code-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.code pre {
+  margin: 0; padding: 12px 14px; background: var(--field); border: 1.5px solid var(--line); border-radius: 8px;
+  font: .84rem/1.55 ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere;
+}
 .tokens li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); }
 .tokens strong, .tokens .hint { display: block; }
 .tokens .danger { padding: 0 10px; }

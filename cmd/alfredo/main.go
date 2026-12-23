@@ -1,4 +1,4 @@
-// alfredo 는 Matter 기기를 웹 UI 와 iPhone 단축어로 조작하는 홈 서버다.
+// alfredo 는 Matter 기기를 웹 UI 와 외부 도구로 조작하는 홈 서버다.
 package main
 
 import (

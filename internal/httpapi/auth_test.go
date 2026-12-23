@@ -25,7 +25,7 @@ func TestAccess(t *testing.T) {
 	)
 	anyone := []caller{anonymous, session, token}
 	webUI := []caller{session}
-	shortcut := []caller{token}
+	tool := []caller{token}
 
 	tests := map[string]struct { // 키는 라우트 패턴이다
 		target  string
@@ -45,9 +45,9 @@ func TestAccess(t *testing.T) {
 		"GET /api/tokens":                {"/api/tokens", ``, 200, webUI},
 		"POST /api/tokens":               {"/api/tokens", `{"name":"iPad"}`, 201, webUI},
 		"DELETE /api/tokens/{id}":        {"/api/tokens/{id}", ``, 200, webUI},
-		"GET /api/shortcuts/devices":     {"/api/shortcuts/devices", ``, 200, shortcut},
-		"POST /api/shortcuts/command":    {"/api/shortcuts/command", `{"device":"1-1","action":"on"}`, 200, shortcut},
-		"GET /api/shortcuts/state":       {"/api/shortcuts/state?device=1-1", ``, 200, shortcut},
+		"GET /api/integrations/devices":  {"/api/integrations/devices", ``, 200, tool},
+		"POST /api/integrations/command": {"/api/integrations/command", `{"device":"1-1","action":"on"}`, 200, tool},
+		"GET /api/integrations/state":    {"/api/integrations/state?device=1-1", ``, 200, tool},
 	}
 
 	var registered []string
@@ -189,7 +189,7 @@ func TestTokenLastUsedIsWrittenOncePerMinute(t *testing.T) {
 		}
 		for _, step := range steps {
 			time.Sleep(time.Until(start.Add(step.at)))
-			do(h, "GET", "/api/shortcuts/devices", "", auth)
+			do(h, "GET", "/api/integrations/devices", "", auth)
 
 			// 파일에서 다시 읽은 서버로 확인해 디스크에 남은 값을 본다.
 			restarted := newHandlerAt(t, newFakeHome(), path)
@@ -223,12 +223,12 @@ func TestTokenLifecycle(t *testing.T) {
 	}
 
 	restarted := newHandlerAt(t, newFakeHome(), path)
-	if w := do(restarted, "GET", "/api/shortcuts/devices", "", auth); w.Code != 200 {
+	if w := do(restarted, "GET", "/api/integrations/devices", "", auth); w.Code != 200 {
 		t.Errorf("재시작 뒤 토큰 = %d", w.Code)
 	}
 
 	do(h, "DELETE", "/api/tokens/"+id, "", cookie)
-	if w := do(h, "GET", "/api/shortcuts/devices", "", auth); w.Code != 401 {
+	if w := do(h, "GET", "/api/integrations/devices", "", auth); w.Code != 401 {
 		t.Errorf("지운 토큰 = %d", w.Code)
 	}
 	if w := do(h, "DELETE", "/api/tokens/"+id, "", cookie); w.Code != 404 {
@@ -253,7 +253,7 @@ func TestSecretsStayOutOfLogs(t *testing.T) {
 	_, auth := issueToken(t, h, cookie)
 	do(h, "POST", "/api/login", `{"password":"wrong-password"}`)
 	do(h, "POST", "/api/commissions", `{"code":"`+code+`"}`, cookie)
-	do(h, "GET", "/api/shortcuts/nope", "", auth)
+	do(h, "GET", "/api/integrations/nope", "", auth)
 
 	if !strings.Contains(logs.String(), "dial failed for ***") {
 		t.Errorf("실패 원인이 로그에 없다: %s", &logs)

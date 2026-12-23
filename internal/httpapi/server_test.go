@@ -48,6 +48,7 @@ func TestRejectedRequests(t *testing.T) {
 		message                            string
 	}{
 		{"없는 API 경로", "GET", "/api/nope", "", "", 404, "없는 API 경로입니다"},
+		{"이름을 바꾸기 전의 외부 도구 경로", "POST", "/api/shortcuts/command", `{"device":"1-1","action":"on"}`, "", 404, "없는 API 경로입니다"},
 		{"받지 않는 메서드", "PUT", "/api/devices", "", "", 405, "이 경로에서 받지 않는 메서드입니다"},
 		{"정적 경로에 POST", "POST", "/", "", "", 405, "이 경로에서 받지 않는 메서드입니다"},
 		{"없는 정적 파일", "GET", "/nope.js", "", "", 404, "없는 페이지입니다"},
@@ -71,7 +72,7 @@ func TestRejectedRequests(t *testing.T) {
 func TestStaticFiles(t *testing.T) {
 	tests := []struct{ name, target, contentType string }{
 		{"첫 화면", "/", "text/html; charset=utf-8"},
-		{"단축어 파일은 내려받게 한다", "/alfredo.shortcut", "application/octet-stream"},
+		{"iPhone 단축어 파일은 내려받게 한다", "/alfredo.shortcut", "application/octet-stream"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -113,7 +114,7 @@ func TestCommandTimeout(t *testing.T) {
 		want               time.Duration
 	}{
 		{"웹 UI 는 10초", "/api/devices/1-1/command", `{"action":"on"}`, 10 * time.Second},
-		{"단축어는 5초", "/api/shortcuts/command", `{"device":"1-1","action":"on"}`, 5 * time.Second},
+		{"외부 도구는 5초", "/api/integrations/command", `{"device":"1-1","action":"on"}`, 5 * time.Second},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

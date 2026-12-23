@@ -151,24 +151,39 @@ async function copyText(text, near) {
   return ok;
 }
 
-// 읽기 전용 값과 복사 버튼.
-export function copyField(label, value) {
-  const field = h('input', { type: 'text', readonly: true, value, 'aria-label': label, spellcheck: 'false' });
-  const button = h('button', { type: 'button', class: 'secondary' }, '복사');
+function copyButton(label, read, select) {
+  const text = h('span', {}, '복사');
+  const button = h('button', { type: 'button', class: 'secondary' }, h('span', { class: 'visually-hidden' }, `${label} `), text);
   const status = h('span', { class: 'visually-hidden', role: 'status' });
   let timer = 0;
   button.addEventListener('click', async () => {
-    const ok = await copyText(value, button);
+    const ok = await copyText(read(), button);
     if (!ok) {
-      field.focus();
-      field.select();
+      select();
       toast('복사하지 못했습니다. 선택된 글자를 길게 눌러 복사하세요');
       return;
     }
-    button.textContent = '복사됨';
+    text.textContent = '복사됨';
     status.textContent = `${label} 복사됨`;
     clearTimeout(timer);
-    timer = setTimeout(() => { button.textContent = '복사'; status.textContent = ''; }, 2000);
+    timer = setTimeout(() => { text.textContent = '복사'; status.textContent = ''; }, 2000);
   });
-  return h('div', { class: 'copy' }, field, button, status);
+  return [button, status];
+}
+
+// 읽기 전용 값과 복사 버튼.
+export function copyField(label, value) {
+  const field = h('input', { type: 'text', readonly: true, value, 'aria-label': label, spellcheck: 'false' });
+  return h('div', { class: 'copy' }, field, copyButton(label, () => value, () => { field.focus(); field.select(); }));
+}
+
+// 여러 줄 명령과 복사 버튼. 내용은 set 으로 바꾼다.
+export function copyBlock(label) {
+  const code = h('pre', {});
+  return {
+    el: h('div', { class: 'code' },
+      h('div', { class: 'code-head' }, h('strong', {}, label),
+        copyButton(label, () => code.textContent, () => getSelection().selectAllChildren(code))), code),
+    set: (text) => setText(code, text),
+  };
 }

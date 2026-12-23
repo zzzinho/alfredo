@@ -141,7 +141,7 @@ func login(t *testing.T, h http.Handler) string {
 	return "Cookie: " + c.Name + "=" + c.Value
 }
 
-// issueToken 은 단축어 토큰을 만들어 ID 와 Authorization 헤더를 돌려준다.
+// issueToken 은 연결 토큰을 만들어 ID 와 Authorization 헤더를 돌려준다.
 func issueToken(t *testing.T, h http.Handler, cookie string) (id, auth string) {
 	t.Helper()
 	w := do(h, "POST", "/api/tokens", `{"name":"iPhone"}`, cookie)

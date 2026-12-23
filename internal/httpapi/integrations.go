@@ -16,8 +16,8 @@ import (
 	"github.com/zzzinho/alfredo/internal/home"
 )
 
-// 단축어 앱은 60초를 기다리므로 서버가 먼저 실패를 알려 준다.
-const shortcutCommandTimeout = 5 * time.Second
+// 도구마다 기다리는 시간이 다르다(iPhone 단축어는 60초). 서버가 먼저 실패를 알려 준다.
+const integrationTimeout = 5 * time.Second
 
 var koreanActions = map[string]home.Action{
 	"켜기": home.ActionOn,
@@ -25,7 +25,7 @@ var koreanActions = map[string]home.Action{
 	"전환": home.ActionToggle,
 }
 
-func (s *server) shortcutDevices(w http.ResponseWriter, _ *http.Request) error {
+func (s *server) integrationDevices(w http.ResponseWriter, _ *http.Request) error {
 	names := []string{}
 	for _, d := range s.home.Snapshot().Devices {
 		if len(d.Actions) > 0 {
@@ -35,11 +35,11 @@ func (s *server) shortcutDevices(w http.ResponseWriter, _ *http.Request) error {
 	return writeJSON(w, http.StatusOK, map[string]any{"devices": names})
 }
 
-func (s *server) shortcutCommand(w http.ResponseWriter, r *http.Request) error {
+func (s *server) integrationCommand(w http.ResponseWriter, r *http.Request) error {
 	var body struct {
-		Device string        `json:"device"`
-		Action string        `json:"action"`
-		Value  shortcutValue `json:"value"`
+		Device string      `json:"device"`
+		Action string      `json:"action"`
+		Value  looseNumber `json:"value"`
 	}
 	if err := readJSON(w, r, &body); err != nil {
 		return err
@@ -49,11 +49,11 @@ func (s *server) shortcutCommand(w http.ResponseWriter, r *http.Request) error {
 	if a, ok := koreanActions[action]; ok {
 		cmd.Action = a
 	}
-	d, err := s.findForShortcut(body.Device)
+	d, err := s.findForIntegration(body.Device)
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), shortcutCommandTimeout)
+	ctx, cancel := context.WithTimeout(r.Context(), integrationTimeout)
 	defer cancel()
 	if err := s.home.Execute(ctx, d.ID, cmd); err != nil {
 		return err
@@ -62,8 +62,8 @@ func (s *server) shortcutCommand(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-func (s *server) shortcutState(w http.ResponseWriter, r *http.Request) error {
-	d, err := s.findForShortcut(r.URL.Query().Get("device"))
+func (s *server) integrationState(w http.ResponseWriter, r *http.Request) error {
+	d, err := s.findForIntegration(r.URL.Query().Get("device"))
 	if err != nil {
 		return err
 	}
@@ -71,18 +71,18 @@ func (s *server) shortcutState(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// findForShortcut 은 컨트롤러가 끊긴 것을 기기가 없거나 꺼진 것으로 말하지 않게 한다.
-func (s *server) findForShortcut(nameOrID string) (home.Device, error) {
+// findForIntegration 은 컨트롤러가 끊긴 것을 기기가 없거나 꺼진 것으로 말하지 않게 한다.
+func (s *server) findForIntegration(nameOrID string) (home.Device, error) {
 	if !s.home.Snapshot().Controller.Connected {
 		return home.Device{}, home.ErrControllerDown
 	}
 	return s.home.Find(nameOrID)
 }
 
-// shortcutValue 는 숫자와 숫자 문자열을 받는다. 단축어에서 비워 둔 칸은 빈 문자열로 온다.
-type shortcutValue struct{ number *float64 }
+// looseNumber 는 숫자와 숫자 문자열을 받는다. 입력 칸이 있는 도구는 비워 둔 칸을 빈 문자열로 보낸다.
+type looseNumber struct{ number *float64 }
 
-func (v *shortcutValue) UnmarshalJSON(b []byte) error {
+func (v *looseNumber) UnmarshalJSON(b []byte) error {
 	text := string(b)
 	if bytes.HasPrefix(b, []byte(`"`)) {
 		if err := json.Unmarshal(b, &text); err != nil {

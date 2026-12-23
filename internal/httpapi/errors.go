@@ -59,14 +59,14 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 	if status >= 500 && r.Context().Err() == nil {
 		slog.Error("요청 실패", "method", r.Method, "path", r.URL.Path, "status", status, "err", err)
 	}
-	if strings.HasPrefix(r.URL.Path, "/api/shortcuts/") {
+	if strings.HasPrefix(r.URL.Path, "/api/integrations/") {
 		writeSentence(w, r, status, message)
 		return
 	}
 	writeJSON(w, status, result{Message: message})
 }
 
-// result 는 오류와 단축어 응답의 모양이다.
+// result 는 오류와 외부 도구 응답의 모양이다.
 type result struct {
 	OK      bool   `json:"ok"`
 	Message string `json:"message"`

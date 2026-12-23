@@ -28,6 +28,16 @@ expect WFWorkflowImportQuestions.0.DefaultValue ""
 expect WFWorkflowActions.0.WFWorkflowActionParameters.WFTextActionText REPLACE_ME
 
 xml=$(plutil -convert xml1 -o - "$source_plist")
+
+# 글 속의 변수 자리(U+FFFC)는 글자 위치로 적혀 있다. 글만 고치면 변수가 빠진 채 서명되고 실행할 때에야 드러난다.
+perl -Mutf8 -CSD -0777 -ne '
+	while (m{<key>attachmentsByRange</key>\s*(.*?)<key>string</key>\s*<string>(.*?)</string>}gs) {
+		my ($ranges, $text) = ($1, $2);
+		my $want = join ",", grep { substr($text, $_, 1) eq "\x{FFFC}" } 0 .. length($text) - 1;
+		my $have = join ",", sort { $a <=> $b } $ranges =~ /<key>\{(\d+), 1\}/g;
+		$want eq $have or die "$text: 변수가 $want 에 있는데 $have 로 적혀 있습니다\n";
+	}
+' <<<"$xml" || fail "변수 위치가 글과 맞지 않습니다"
 other_urls=$(grep -Eo 'https?://[^<"[:space:]]+' <<<"$xml" | grep -Fxv -e http://www.apple.com/DTDs/PropertyList-1.0.dtd || true)
 [[ -z $other_urls ]] || fail "주소가 있습니다: $other_urls"
 for private in "$(id -un)" "$(id -F)" "$(scutil --get LocalHostName 2>/dev/null || true)" alfredo; do

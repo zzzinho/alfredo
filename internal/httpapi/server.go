@@ -68,7 +68,7 @@ type access int
 
 const (
 	webOnly access = iota // 빠뜨렸을 때 열리지 않도록 0 값은 로그인을 요구한다
-	shortcutOnly
+	tokenOnly
 	public
 )
 
@@ -94,9 +94,9 @@ func (s *server) routes() []route {
 		{"POST /api/tokens", webOnly, s.createToken},
 		{"DELETE /api/tokens/{id}", webOnly, s.deleteToken},
 
-		{"GET /api/shortcuts/devices", shortcutOnly, s.shortcutDevices},
-		{"POST /api/shortcuts/command", shortcutOnly, s.shortcutCommand},
-		{"GET /api/shortcuts/state", shortcutOnly, s.shortcutState},
+		{"GET /api/integrations/devices", tokenOnly, s.integrationDevices},
+		{"POST /api/integrations/command", tokenOnly, s.integrationCommand},
+		{"GET /api/integrations/state", tokenOnly, s.integrationState},
 	}
 }
 
@@ -116,7 +116,7 @@ func (s *server) authorize(a access, r *http.Request) error {
 	switch a {
 	case public:
 		return nil
-	case shortcutOnly:
+	case tokenOnly:
 		if !s.tokens.authenticate(bearerToken(r)) {
 			return &apiError{http.StatusUnauthorized, "토큰이 올바르지 않습니다. 웹 UI에서 새 토큰을 만들어 주세요"}
 		}

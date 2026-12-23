@@ -1,0 +1,71 @@
+# Deploy to Kubernetes
+
+[한국어](kubernetes.md) | English
+
+[deploy/alfredo](../deploy/alfredo) is a Helm chart that runs the controller and Alfredo in one pod. There is no prebuilt image, so you build your own.
+
+## Before you start
+
+- A node on the same network as your devices. The pod uses the node's network through `hostNetwork`
+- A namespace that allows `hostNetwork` pods. The commands below use `alfredo`
+- A Secret named `alfredo-secret` with the password under the key `ALFREDO_PASSWORD`
+- For HTTPS, a Gateway that supports the Gateway API and a DNS record for `host`. Use a Gateway that is not exposed to the internet
+
+## Values
+
+Put your values in a file. [values.yaml](../deploy/alfredo/values.yaml) lists every value, with comments in Korean.
+
+```yaml
+# my-values.yaml
+image: registry.example.com/alfredo:0.1.0@sha256:...
+primaryInterface: eth0
+nodeSelector:
+  kubernetes.io/hostname: my-node
+host: alfredo.example.com
+gateway:
+  name: my-gateway
+  namespace: gateway-system
+  sectionName: https
+```
+
+| Value | Required | Meaning |
+|---|---|---|
+| `image` | Yes | The address and digest of the image you build and push |
+| `primaryInterface` | Yes | The node's network interface on the same network as your devices |
+| `nodeSelector` | No | The node to run on. Set it if some nodes are on another network, or if your volumes are tied to one node |
+| `host`, `gateway` | No | The HTTPS host name for the web UI and the Gateway that handles it. Without `host`, the chart creates no HTTPRoute |
+| `storageClassName` | No | The cluster's default StorageClass is used if this is empty |
+
+The web login persists over HTTPS only. If you leave `host` empty, put another HTTPS proxy in front.
+
+## Deploy or upgrade
+
+Push the image before you apply the chart. Otherwise the pod cannot start because the image does not exist.
+
+1. Build and push the image, then read its digest. Change `linux/amd64` to match your node.
+
+   ```bash
+   docker buildx build --platform linux/amd64 --push -t <registry>/alfredo:<version> .
+   docker buildx imagetools inspect <registry>/alfredo:<version> | grep -m1 Digest
+   ```
+
+2. Set `image` in `my-values.yaml` to `<registry>/alfredo:<version>@<digest>`.
+3. Apply the chart. If you use a GitOps tool such as Argo CD, commit the change to your values instead of running this command.
+
+   ```bash
+   helm upgrade --install alfredo deploy/alfredo --namespace alfredo -f my-values.yaml
+   ```
+
+To change the controller version, set `matterImage`. Back up first, because you cannot go back if the new version changes the storage format.
+
+## Operating notes
+
+- **Back up the volume yourself.** The chart has no backup. If you lose the `alfredo-matter` volume, you have to pair every device again. Save a copy after you add or remove a device. Anyone with this copy can control your devices, so keep it secret.
+
+  ```bash
+  (umask 077; kubectl -n alfredo exec deploy/alfredo -c matter -- \
+    tar -C /data --exclude=matter.lock --exclude=matter.pid -cf - certificates config ota server-1-fff1 vendors > alfredo-matter.tar)
+  ```
+
+- **Do not run two controllers on the same storage.** If you move the controller from another computer, stop it there first.
+- **Use the HTTPS address only.** The pod uses the node's network, so devices on the same network can also reach `http://<node IP>:18090`. That address is not encrypted, and the web login does not persist there because `ALFREDO_SECURE_COOKIE` is `true`.

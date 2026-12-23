@@ -1,0 +1,71 @@
+# 쿠버네티스에 배포하기
+
+한국어 | [English](kubernetes.en.md)
+
+[deploy/alfredo](../deploy/alfredo)는 컨트롤러와 Alfredo를 파드 하나에 올리는 Helm 차트. 미리 빌드한 이미지가 없으므로 이미지를 직접 빌드해 사용.
+
+## 준비
+
+- 기기와 같은 네트워크에 연결된 노드. 파드가 `hostNetwork`로 노드의 네트워크를 그대로 사용
+- `hostNetwork` 파드를 허용하는 네임스페이스. 아래 명령은 `alfredo` 기준
+- 비밀번호를 담은 Secret. 이름은 `alfredo-secret`, 키는 `ALFREDO_PASSWORD`
+- HTTPS로 열려면 Gateway API를 지원하는 Gateway와 `host`를 가리키는 DNS. 인터넷에 공개하지 않는 Gateway 사용
+
+## 설정 값
+
+자기 값을 담은 파일을 만들어 사용. 전체 목록과 설명은 [values.yaml](../deploy/alfredo/values.yaml) 참고.
+
+```yaml
+# my-values.yaml
+image: registry.example.com/alfredo:0.1.0@sha256:...
+primaryInterface: eth0
+nodeSelector:
+  kubernetes.io/hostname: my-node
+host: alfredo.example.com
+gateway:
+  name: my-gateway
+  namespace: gateway-system
+  sectionName: https
+```
+
+| 값 | 필수 | 뜻 |
+|---|---|---|
+| `image` | 필수 | 직접 빌드해 올린 이미지의 주소와 digest |
+| `primaryInterface` | 필수 | 기기와 같은 네트워크에 붙은 노드의 인터페이스 이름 |
+| `nodeSelector` | 선택 | 파드를 올릴 노드. 다른 네트워크의 노드가 섞여 있거나 볼륨이 노드에 묶이면 필요 |
+| `host`, `gateway` | 선택 | 웹 화면을 열 HTTPS 호스트 이름과 이를 처리하는 Gateway. `host`를 비우면 HTTPRoute를 만들지 않음 |
+| `storageClassName` | 선택 | 비우면 클러스터의 기본 StorageClass 사용 |
+
+웹 로그인은 HTTPS에서만 유지. `host`를 비웠다면 HTTPS를 처리하는 다른 프록시 필요.
+
+## 배포와 버전 올리기
+
+이미지를 먼저, 차트를 나중에 반영하는 순서. 반대로 하면 이미지가 없어 파드 시작 불가.
+
+1. 이미지를 빌드해 올리고 digest 확인. `linux/amd64`는 노드의 플랫폼에 맞게 변경
+
+   ```bash
+   docker buildx build --platform linux/amd64 --push -t <레지스트리>/alfredo:<버전> .
+   docker buildx imagetools inspect <레지스트리>/alfredo:<버전> | grep -m1 Digest
+   ```
+
+2. `my-values.yaml`의 `image`를 `<레지스트리>/alfredo:<버전>@<digest>`로 변경
+3. 차트 반영. Argo CD 같은 GitOps 도구를 쓰면 이 명령 대신 값 변경을 저장소에 반영
+
+   ```bash
+   helm upgrade --install alfredo deploy/alfredo --namespace alfredo -f my-values.yaml
+   ```
+
+컨트롤러 버전은 `matterImage` 값으로 변경. 새 버전이 저장소 형식을 바꾸면 되돌릴 수 없으므로 백업 먼저 필요.
+
+## 운영할 때 주의할 점
+
+- **볼륨 백업은 직접 필요**: 차트에 백업 기능 없음. `alfredo-matter` 볼륨을 잃으면 모든 기기를 다시 등록해야 하므로, 기기를 등록하거나 지운 뒤 사본 저장. 사본이 있으면 누구나 기기를 조작할 수 있으므로 비밀로 보관
+
+  ```bash
+  (umask 077; kubectl -n alfredo exec deploy/alfredo -c matter -- \
+    tar -C /data --exclude=matter.lock --exclude=matter.pid -cf - certificates config ota server-1-fff1 vendors > alfredo-matter.tar)
+  ```
+
+- **같은 저장소로 컨트롤러 두 개 동시 실행 금지**: 다른 컴퓨터에서 돌리던 컨트롤러를 옮길 때는 그쪽을 먼저 중지
+- **HTTPS 주소만 사용**: 파드가 노드의 네트워크를 그대로 써서 같은 네트워크의 기기는 `http://<노드 IP>:18090`에도 접근 가능. 이 주소는 암호화되지 않고, `ALFREDO_SECURE_COOKIE=true` 때문에 웹 로그인도 유지되지 않음

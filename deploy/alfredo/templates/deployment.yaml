@@ -17,8 +17,10 @@ spec:
       labels:
         app.kubernetes.io/name: alfredo
     spec:
+      {{- with .Values.nodeSelector }}
       nodeSelector:
-        kubernetes.io/hostname: desktop1
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       # Matter 는 기기와 같은 네트워크의 mDNS 와 IPv6 가 필요한데 파드 네트워크에는 둘 다 없다
       hostNetwork: true
       automountServiceAccountToken: false

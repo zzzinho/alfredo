@@ -7,7 +7,9 @@ metadata:
     helm.sh/resource-policy: keep
 spec:
   accessModes: ["ReadWriteOnce"]
-  storageClassName: microk8s-hostpath-retain
+  {{- with .Values.storageClassName }}
+  storageClassName: {{ . }}
+  {{- end }}
   resources:
     requests:
       storage: 1Gi
@@ -21,7 +23,9 @@ metadata:
     helm.sh/resource-policy: keep
 spec:
   accessModes: ["ReadWriteOnce"]
-  storageClassName: microk8s-hostpath-retain
+  {{- with .Values.storageClassName }}
+  storageClassName: {{ . }}
+  {{- end }}
   resources:
     requests:
       storage: 1Gi

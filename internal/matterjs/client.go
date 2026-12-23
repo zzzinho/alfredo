@@ -26,6 +26,7 @@ type Client struct {
 	http    *http.Client // nil 이면 기본 클라이언트
 	log     *slog.Logger
 	session atomic.Pointer[session] // 노드 목록을 받은 연결. 없으면 nil
+	retry   chan struct{}           // 재시도 대기를 끝낸다. 대기 중일 때만 받는다
 
 	minBackoff, maxBackoff    time.Duration
 	setupTimeout              time.Duration
@@ -52,6 +53,7 @@ func New(url string, log *slog.Logger) (*Client, error) {
 		http:         client,
 		url:          url,
 		log:          log,
+		retry:        make(chan struct{}),
 		minBackoff:   500 * time.Millisecond,
 		maxBackoff:   10 * time.Second,
 		setupTimeout: 30 * time.Second,
@@ -75,9 +77,17 @@ func (c *Client) Run(ctx context.Context, h home.Handler) error {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
+		case <-c.retry:
 		case <-time.After(delay):
 		}
 		delay = min(delay*2, c.maxBackoff)
+	}
+}
+
+func (c *Client) Reconnect() {
+	select {
+	case c.retry <- struct{}{}:
+	default: // 이미 접속했거나 접속하는 중이다
 	}
 }
 
@@ -124,21 +134,43 @@ func (c *Client) Write(ctx context.Context, node uint64, endpoint uint16, cluste
 	return nil
 }
 
+func (c *Client) ParseCode(ctx context.Context, code string) (home.PairingCode, error) {
+	result, err := c.call(ctx, "parse_onboarding_payload", map[string]any{"code": code})
+	if err != nil {
+		return home.PairingCode{}, commissionError(err, code)
+	}
+	type payload struct {
+		Discriminator      uint16 // 12비트
+		ShortDiscriminator uint8  `json:"short_discriminator"`
+		PIN                uint32 `json:"setup_pin_code"`
+	}
+	var parsed struct {
+		payload
+		Payloads []payload
+	}
+	// PIN 0 은 규격에 없다. 알 수 없는 응답으로 멀쩡한 기기를 거부하지 않는다. 오류에 PIN 이 섞일 수 있어 원문을 잇지 않는다.
+	malformed := errors.New("parse_onboarding_payload 결과를 읽을 수 없다")
+	if json.Unmarshal(result, &parsed) != nil {
+		return home.PairingCode{}, malformed
+	}
+	pairing := home.PairingCode{ShortDiscriminator: parsed.ShortDiscriminator, PIN: parsed.PIN}
+	if len(parsed.Payloads) == 1 {
+		pairing = home.PairingCode{ShortDiscriminator: uint8(parsed.Payloads[0].Discriminator >> 8), PIN: parsed.Payloads[0].PIN}
+	}
+	if pairing.PIN == 0 {
+		return home.PairingCode{}, malformed
+	}
+	return pairing, nil
+}
+
 func (c *Client) Commission(ctx context.Context, code string) (home.Node, error) {
 	result, err := c.call(ctx, "commission_with_code", map[string]any{
 		"code":                code,
 		"network_only":        true,
 		"discovery_timeout_s": discoveryTimeoutSeconds,
 	})
-	var failure *serverError
-	if errors.As(err, &failure) {
-		return home.Node{}, &home.CommissionError{
-			Reason: failure.commissionReason(),
-			Detail: redactCode(failure.Error(), code),
-		}
-	}
 	if err != nil {
-		return home.Node{}, err
+		return home.Node{}, commissionError(err, code)
 	}
 	var node home.Node
 	if err := json.Unmarshal(result, &node); err != nil {
@@ -158,6 +190,15 @@ func (c *Client) call(ctx context.Context, command string, args any) (json.RawMe
 		return nil, home.ErrControllerDown
 	}
 	return s.call(ctx, command, args)
+}
+
+// commissionError 는 서버가 거절한 이유를 *home.CommissionError 로 바꾼다. 다른 오류는 그대로 둔다.
+func commissionError(err error, code string) error {
+	var failure *serverError
+	if !errors.As(err, &failure) {
+		return err
+	}
+	return &home.CommissionError{Reason: failure.commissionReason(), Detail: redactCode(failure.Error(), code)}
 }
 
 // redactCode 는 서버가 오류 설명에 되돌려준 페어링 코드를 지운다.

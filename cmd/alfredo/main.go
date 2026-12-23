@@ -43,7 +43,7 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	svc, err := home.NewService(ctrl, filepath.Join(dataDir, "labels.json"))
+	svc, err := home.NewService(ctrl, filepath.Join(dataDir, "labels.json"), filepath.Join(dataDir, "pairings.json"))
 	if err != nil {
 		return err
 	}

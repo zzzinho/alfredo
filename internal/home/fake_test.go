@@ -31,6 +31,8 @@ type fakeController struct {
 	removed    []uint64
 	reply      error
 	commission func(ctx context.Context, code string) (home.Node, error)
+	reconnect  func()
+	parse      func(ctx context.Context) (home.PairingCode, error) // nil 이면 testPairing
 }
 
 func (f *fakeController) Run(_ context.Context, h home.Handler) error {
@@ -58,6 +60,19 @@ func (f *fakeController) Write(_ context.Context, node uint64, endpoint uint16, 
 	return f.record(sent{Node: node, Endpoint: endpoint, Cluster: cluster, Attribute: attribute}, value)
 }
 
+func (f *fakeController) Reconnect() {
+	if f.reconnect != nil {
+		f.reconnect()
+	}
+}
+
+func (f *fakeController) ParseCode(ctx context.Context, _ string) (home.PairingCode, error) {
+	if f.parse != nil {
+		return f.parse(ctx)
+	}
+	return testPairing, nil
+}
+
 func (f *fakeController) Commission(ctx context.Context, code string) (home.Node, error) {
 	return f.commission(ctx, code)
 }
@@ -75,13 +90,16 @@ const (
 	plug       = 5
 )
 
+// testPairing 은 testCode 에 담긴 값이다.
+var testPairing = home.PairingCode{ShortDiscriminator: 15, PIN: 20202021}
+
 var testInfo = home.ControllerInfo{Version: "test", FabricID: 1}
 
-// newService 의 컨트롤러는 아직 접속하지 않았다.
+// newService 의 컨트롤러는 아직 접속하지 않았다. 등록 기록은 labelsPath 옆에 둔다.
 func newService(t *testing.T, labelsPath string) (*home.Service, *fakeController) {
 	t.Helper()
 	ctrl := &fakeController{}
-	s, err := home.NewService(ctrl, labelsPath)
+	s, err := home.NewService(ctrl, labelsPath, filepath.Join(filepath.Dir(labelsPath), "pairings.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

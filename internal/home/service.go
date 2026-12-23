@@ -20,8 +20,9 @@ const subscriberBuffer = 256
 
 // Service 는 노드에서 기기 목록을 만들고, 달라진 기기를 구독자에게 알린다.
 type Service struct {
-	ctrl       Controller
-	labelsPath string
+	ctrl         Controller
+	labelsPath   string
+	pairingsPath string
 
 	mu          sync.Mutex
 	status      ControllerStatus
@@ -29,11 +30,13 @@ type Service struct {
 	fabric      uint64                         // 마지막으로 접속한 fabric
 	names       map[uint64]map[DeviceID]string // fabric 별 이름. 지금 보이지 않는 기기의 것도 있다
 	devices     []Device                       // status, nodes, names 에서 refresh 가 만든다
+	pairings    map[uint64]map[uint64]string   // fabric 별, 노드를 등록한 코드의 지문
 	commissions []Commission                   // 오래된 것부터
+	starting    bool                           // 등록 작업을 만들기 전의 확인을 하고 있다
 	subscribers map[chan Event]struct{}
 }
 
-func NewService(ctrl Controller, labelsPath string) (*Service, error) {
+func NewService(ctrl Controller, labelsPath, pairingsPath string) (*Service, error) {
 	names := map[uint64]map[DeviceID]string{}
 	if err := jsonfile.Load(labelsPath, &names); err != nil {
 		return nil, fmt.Errorf("기기 이름 파일 읽기: %w", err)
@@ -41,12 +44,21 @@ func NewService(ctrl Controller, labelsPath string) (*Service, error) {
 	if names == nil { // 파일 내용이 null
 		names = map[uint64]map[DeviceID]string{}
 	}
+	pairings := map[uint64]map[uint64]string{}
+	if err := jsonfile.Load(pairingsPath, &pairings); err != nil {
+		return nil, fmt.Errorf("등록 기록 파일 읽기: %w", err)
+	}
+	if pairings == nil {
+		pairings = map[uint64]map[uint64]string{}
+	}
 	return &Service{
-		ctrl:        ctrl,
-		labelsPath:  labelsPath,
-		nodes:       map[uint64]Node{},
-		names:       names,
-		subscribers: map[chan Event]struct{}{},
+		ctrl:         ctrl,
+		labelsPath:   labelsPath,
+		pairingsPath: pairingsPath,
+		nodes:        map[uint64]Node{},
+		names:        names,
+		pairings:     pairings,
+		subscribers:  map[chan Event]struct{}{},
 	}, nil
 }
 
@@ -238,6 +250,12 @@ func (s *Service) dropNode(id uint64) {
 	if len(names) != before {
 		if err := jsonfile.Save(s.labelsPath, s.names); err != nil {
 			slog.Error("지운 기기의 이름을 파일에서 지우지 못함", "node", id, "err", err)
+		}
+	}
+	if _, ok := s.pairings[s.fabric][id]; ok {
+		delete(s.pairings[s.fabric], id)
+		if err := jsonfile.Save(s.pairingsPath, s.pairings); err != nil {
+			slog.Error("지운 기기의 등록 기록을 파일에서 지우지 못함", "node", id, "err", err)
 		}
 	}
 	s.refresh()

@@ -45,6 +45,7 @@ export function addScreen() {
   const submit = h('button', { type: 'submit', class: 'primary' }, '등록 시작');
   const jobs = h('ul', { class: 'jobs', 'aria-live': 'polite' });
   const cache = new Map();
+  let checking = false; // 서버가 등록을 시작해도 되는지 확인하는 중
   let submitted = null; // 성공하면 입력 칸을 비운다. 실패하면 고쳐 쓸 수 있게 남긴다.
 
   input.addEventListener('input', () => { error.textContent = ''; });
@@ -58,6 +59,9 @@ export function addScreen() {
         return;
       }
       busy(submit, async () => {
+        error.textContent = '';
+        checking = true;
+        render();
         try {
           const job = await request('POST', '/api/commissions', { code });
           submitted = job.id;
@@ -66,6 +70,9 @@ export function addScreen() {
           input.blur();
         } catch (err) {
           error.textContent = err.message;
+        } finally {
+          checking = false;
+          render();
         }
       });
     },
@@ -81,8 +88,9 @@ export function addScreen() {
     syncList(jobs, cache, list, (job) => job.id, jobEntry);
     jobs.hidden = !list.length;
     const running = list.some((job) => job.status === 'running');
-    submit.disabled = running || !store.getController().connected;
-    setText(submit, running ? '등록하는 중' : '등록 시작');
+    submit.disabled = running;
+    const checkingText = store.getController().connected ? '기기 확인하는 중' : '컨트롤러에 연결하는 중';
+    setText(submit, running ? '등록하는 중' : checking ? checkingText : '등록 시작');
     if (list.some((job) => job.id === submitted && job.status === 'succeeded')) {
       input.value = '';
       submitted = null;

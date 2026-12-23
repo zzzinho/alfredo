@@ -138,7 +138,7 @@ func TestNewServiceRejectsUnreadableLabels(t *testing.T) {
 			if err := os.WriteFile(path, []byte(tt.content), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := home.NewService(&fakeController{}, path); err == nil {
+			if _, err := home.NewService(&fakeController{}, path, filepath.Join(t.TempDir(), "pairings.json")); err == nil {
 				t.Error("조용히 받아들였다. 다음 저장이 이름을 모두 지운다")
 			}
 		})

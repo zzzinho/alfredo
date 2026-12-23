@@ -137,3 +137,32 @@ func TestCommandTimeout(t *testing.T) {
 		})
 	}
 }
+
+// 등록을 시작하지 못한 이유는 home 의 문장 그대로, 입력한 코드만 가리고 보여 준다.
+func TestCommissionResponses(t *testing.T) {
+	tests := []struct {
+		name   string
+		err    error
+		status int
+		body   string
+	}{
+		{"시작한 작업", nil, 202, `{"id":"c1","status":"running","message":"","started_at":"0001-01-01T00:00:00Z"}`},
+		{"등록할 수 없는 기기", refused("이미 등록한 기기입니다: 34970112332"), 400, `{"ok":false,"message":"이미 등록한 기기입니다: ***"}`},
+		{"끝까지 연결되지 않은 컨트롤러", home.ErrControllerDown, 503, `{"ok":false,"message":"` + home.ErrControllerDown.Error() + `"}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fake := newFakeHome()
+			fake.err = tt.err
+			h := newHandler(t, fake)
+			w := do(h, "POST", "/api/commissions", `{"code":"34970112332"}`, login(t, h))
+			checkResponse(t, w, tt.status, tt.body)
+		})
+	}
+}
+
+// refused 는 home 이 등록을 거부할 때 주는 오류의 모양이다.
+type refused string
+
+func (r refused) Error() string        { return string(r) }
+func (r refused) Is(target error) bool { return target == home.ErrInvalid }

@@ -11,8 +11,12 @@ import (
 type Controller interface {
 	// Run 은 ctx 가 끝날 때까지 접속을 유지하고 다시 접속하며, 변화를 h 로 차례대로 알린다.
 	Run(ctx context.Context, h Handler) error
+	// Reconnect 는 다시 접속하기 전에 쉬는 중이면 바로 접속하게 한다. 결과를 기다리지 않는다.
+	Reconnect()
 	Invoke(ctx context.Context, node uint64, endpoint uint16, cluster uint32, command string, payload any) error
 	Write(ctx context.Context, node uint64, endpoint uint16, cluster, attribute uint32, value any) error
+	// ParseCode 는 코드에 담긴 값을 푼다. 기기를 찾지 않는다. 잘못된 코드는 ReasonInvalidCode 인 *CommissionError 다.
+	ParseCode(ctx context.Context, code string) (PairingCode, error)
 	// Commission 은 같은 네트워크에서 코드의 기기를 찾아 등록한다. 실패는 *CommissionError 다.
 	Commission(ctx context.Context, code string) (Node, error)
 	Remove(ctx context.Context, node uint64) error
@@ -23,6 +27,12 @@ type ControllerInfo struct {
 	Version string
 	// FabricID 는 fabric 마다 다른 값(compressed fabric id)이다. 노드 번호는 한 fabric 안에서만 유일하다.
 	FabricID uint64
+}
+
+// PairingCode 는 페어링 코드에 담긴 값이다. PIN 은 비밀이라 로그와 파일에 남기지 않는다.
+type PairingCode struct {
+	ShortDiscriminator uint8 // discriminator 의 위 4비트. 숫자 코드에는 이것만 있다
+	PIN                uint32
 }
 
 // Handler 는 컨트롤러의 변화를 받는다. 한 goroutine 에서 순서대로 불린다. 오래 막으면 안 된다.

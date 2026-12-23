@@ -49,10 +49,27 @@
 | `POST /api/devices/{id}/command` | `Command` 예: `{"action":"set_brightness","value":40}` | 200 `{"ok":true}`. 새 상태는 SSE로 전달 |
 | `PATCH /api/devices/{id}` | `{"name"}` | 200 `Device` |
 | `DELETE /api/nodes/{node_id}` | 없음 | 200 `{"ok":true}`. 그 노드의 기기 모두 삭제 |
-| `POST /api/commissions` | `{"code"}` (수동 코드 또는 `MT:` QR 문자열) | 202 `Commission`. 진행은 SSE로 전달 |
+| `POST /api/commissions` | `{"code"}` (수동 코드 또는 `MT:` QR 문자열) | 202 `Commission`. 진행은 SSE로 전달. 시작 전 확인은 아래 참고 |
 | `GET /api/tokens` | 없음 | `{"tokens":[{"id","name","created_at","last_used_at"}]}`. 쓴 적이 없으면 `last_used_at`은 `null` |
 | `POST /api/tokens` | `{"name"}` | 201 `{"id","name","created_at","token"}` |
 | `DELETE /api/tokens/{id}` | 없음 | 200 `{"ok":true}` |
+
+### 기기 등록 전 확인
+
+`POST /api/commissions`는 작업을 만들기 전에 컨트롤러 연결과 코드를 확인. 보통 바로 끝나고 최대 16초 소요. 확인하는 동안 요청이 끊겨도 등록은 계속 진행.
+
+| 상황 | 응답 |
+|---|---|
+| 다른 등록이 확인 중이거나 진행 중 | 기다리지 않고 400 |
+| 컨트롤러가 끊겨 있음 | 바로 재접속하고 최대 10초 대기. 연결되면 등록을 이어 가고, 안 되면 503 |
+| 해석할 수 없는 코드 (검사 숫자가 틀린 코드 포함) | 400 |
+| Alfredo에 등록할 때 쓴 코드이고 그 기기가 응답 중 | 400. 문장에 기기의 현재 이름 포함 |
+| 컨트롤러가 6초 안에 코드를 해석하지 못함 | 202. 확인을 건너뛰고 등록 진행 |
+| 그 밖의 경우 | 202. 최대 120초 동안 기기 탐색 |
+
+이미 등록한 기기를 알아보기 위해 등록에 성공한 코드의 해시를 데이터 폴더의 `pairings.json`에 저장. 기기를 삭제하면 해시도 삭제. 이 파일이 생기기 전에 등록했거나 기기가 오프라인이면 확인 불가.
+
+다른 앱에만 등록했거나 등록 대기 상태가 아닌 기기는 미리 확인 불가. 컨트롤러(1.6.2)의 탐색 명령이 등록 대기 중인 기기만 알려 주기 때문. 이런 기기는 탐색 시간이 지난 뒤 실패로 표시.
 
 ### SSE
 

@@ -136,7 +136,7 @@ These guides are in Korean:
 | `ALFREDO_PASSWORD` | none (required) | Password for the web UI |
 | `ALFREDO_ADDR` | `127.0.0.1:8090` | Listen address. Use `0.0.0.0:8090` to connect from other devices |
 | `ALFREDO_MATTER_URL` | `ws://127.0.0.1:5580/ws` | Matter controller address. Use `unix:///absolute/path.sock` with real devices |
-| `ALFREDO_DATA_DIR` | `data` | Folder for device names and token hashes |
+| `ALFREDO_DATA_DIR` | `data` | Folder for device names, token hashes, and hashes of the pairing codes used |
 | `ALFREDO_SECURE_COOKIE` | `false` | Set to `true` if you connect over HTTPS only |
 
 - With `0.0.0.0`, anyone on the same network can reach the login page. HTTP is not encrypted, so use it only on a home network you trust or inside a VPN.

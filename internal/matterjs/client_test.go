@@ -292,6 +292,41 @@ func TestRunRetriesUntilServerAppears(t *testing.T) {
 	}
 }
 
+func TestReconnectSkipsRetryDelay(t *testing.T) {
+	var up atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !up.Load() {
+			http.Error(w, "아직", http.StatusServiceUnavailable)
+			return
+		}
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.CloseNow()
+		p := &peer{t, conn}
+		p.startListening(oneNode)
+		p.drain()
+	}))
+	t.Cleanup(srv.Close)
+
+	c, j := newClient("ws"+strings.TrimPrefix(srv.URL, "http")), make(journal, 100)
+	c.Reconnect() // Run 전이나 접속한 뒤에 불러도 막히지 않는다
+	start(t, c, j)
+	time.Sleep(700 * time.Millisecond) // 10ms 부터 두 배씩 늘어 다음 시도까지 0.5초 넘게 남는다
+	up.Store(true)
+	began := time.Now()
+	for c.session.Load() == nil && time.Since(began) < patience {
+		c.Reconnect()
+		time.Sleep(5 * time.Millisecond)
+	}
+	if took := time.Since(began); took > 300*time.Millisecond {
+		t.Errorf("다시 접속하는 데 %v 걸렸다. 재시도 대기를 건너뛰지 않았다", took)
+	}
+	j.expect(t, firstContact)
+	c.Reconnect()
+}
+
 // 이름을 fabric 별로 저장하므로, 어느 fabric 인지 모르면 남의 이름을 쓸 수 있다.
 func TestRunRefusesServerWithoutFabric(t *testing.T) {
 	var connections atomic.Int32
@@ -457,6 +492,15 @@ func TestCommandsSendDocumentedRequests(t *testing.T) {
 			args:    `{"code":"34970112332","discovery_timeout_s":120,"network_only":true}`,
 		},
 		{
+			name: "코드를 푼다",
+			call: func(ctx context.Context, c *Client) error {
+				_, err := c.ParseCode(ctx, "34970112332")
+				return err
+			},
+			command: "parse_onboarding_payload",
+			args:    `{"code":"34970112332"}`,
+		},
+		{
 			name:    "노드를 지운다",
 			call:    func(ctx context.Context, c *Client) error { return c.Remove(ctx, 7) },
 			command: "remove_node",
@@ -468,6 +512,8 @@ func TestCommandsSendDocumentedRequests(t *testing.T) {
 		"write_attribute":      `[{"Path":{"EndpointId":1,"ClusterId":513,"AttributeId":18},"Status":0}]`,
 		"commission_with_code": `{"node_id":9,"available":true,"attributes":{}}`,
 		"remove_node":          `null`,
+
+		"parse_onboarding_payload": `{"type":"manual","short_discriminator":15,"setup_pin_code":20202021}`,
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -621,6 +667,59 @@ func TestCommissionFailures(t *testing.T) {
 				if strings.Contains(err.Error(), secret) {
 					t.Errorf("오류에 페어링 코드가 남았다: %v", err)
 				}
+			}
+		})
+	}
+}
+
+// 같은 기기의 두 코드는 값이 같아야 이미 등록한 기기를 알아볼 수 있다.
+func TestParseCode(t *testing.T) {
+	tests := []struct {
+		name  string
+		reply string
+	}{
+		{"숫자 코드", `"result":{"type":"manual","short_discriminator":15,"setup_pin_code":20202021}`},
+		{"QR 코드", `"result":{"type":"qr","payloads":[{"version":0,"vendor_id":65521,"product_id":32769,"discriminator":3841,"setup_pin_code":20202021}]}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c, _ := connect(t, answer(tt.reply))
+			want := home.PairingCode{ShortDiscriminator: 15, PIN: 20202021}
+			if got, err := c.ParseCode(t.Context(), "34970112332"); err != nil || got != want {
+				t.Errorf("got %+v, %v, want %+v", got, err, want)
+			}
+		})
+	}
+}
+
+func TestParseCodeFailures(t *testing.T) {
+	const pin = "20202021"
+	tests := []struct {
+		name  string
+		reply string
+		want  home.CommissionReason // 빈 문자열이면 *CommissionError 가 아니다
+	}{
+		{"검사 숫자가 틀린 코드", `"error_code":8,"details":"Invalid pairing code: 34970112332","reason":"invalid-payload"`, home.ReasonInvalidCode},
+		{"명령을 모르는 서버를 잘못된 코드로 보지 않는다", `"error_code":9,"details":"Unknown command"`, home.ReasonOther},
+		{"PIN 이 없는 응답", `"result":{"type":"manual","short_discriminator":15}`, ""},
+		{"읽을 수 없는 응답", `"result":{"setup_pin_code":` + pin + `.5}`, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c, _ := connect(t, answer(tt.reply))
+			_, err := c.ParseCode(t.Context(), "34970112332")
+			if err == nil {
+				t.Fatal("오류가 없다")
+			}
+			var reason home.CommissionReason
+			if failure, ok := errors.AsType[*home.CommissionError](err); ok {
+				reason = failure.Reason
+			}
+			if reason != tt.want {
+				t.Errorf("오류 = %v, want %q", err, tt.want)
+			}
+			if strings.Contains(err.Error(), "34970112332") || strings.Contains(err.Error(), pin) {
+				t.Errorf("오류에 페어링 코드가 남았다: %v", err)
 			}
 		})
 	}

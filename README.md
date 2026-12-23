@@ -134,7 +134,7 @@ curl http://127.0.0.1:8090/api/integrations/command \
 | `ALFREDO_PASSWORD` | 없음 (필수) | 웹 화면의 비밀번호 |
 | `ALFREDO_ADDR` | `127.0.0.1:8090` | 여는 주소. 다른 기기에서 접속하려면 `0.0.0.0:8090` |
 | `ALFREDO_MATTER_URL` | `ws://127.0.0.1:5580/ws` | Matter 컨트롤러의 주소. 실제 기기에는 `unix:///절대/경로.sock` 사용 |
-| `ALFREDO_DATA_DIR` | `data` | 기기 이름과 토큰의 해시를 저장하는 폴더 |
+| `ALFREDO_DATA_DIR` | `data` | 기기 이름과 토큰의 해시, 등록에 쓴 페어링 코드의 해시를 저장하는 폴더 |
 | `ALFREDO_SECURE_COOKIE` | `false` | HTTPS로만 접속하면 `true` |
 
 - `0.0.0.0`으로 열면 같은 네트워크의 누구나 로그인 화면에 접근 가능. HTTP는 암호화되지 않으므로 믿을 수 있는 집 네트워크나 VPN 안에서만 사용

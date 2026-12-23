@@ -18,6 +18,6 @@ type Home interface {
 	Execute(ctx context.Context, id home.DeviceID, cmd home.Command) error
 	Rename(id home.DeviceID, name string) (home.Device, error)
 	RemoveNode(ctx context.Context, node uint64) error
-	// Commission 은 등록 작업을 시작하고 바로 돌아온다.
+	// Commission 은 등록할 수 있는지 확인하고 작업을 시작한다. 최대 16초 걸린다.
 	Commission(code string) (home.Commission, error)
 }

@@ -9,7 +9,7 @@ let current = null; // { id, dialog, render }
 export function toggle(id) {
   const device = store.getDevice(id);
   const next = !store.viewState(device).on;
-  store.send(id, 'on', { action: switchAction(device, next) }, { on: next });
+  store.send(id, { action: switchAction(device, next) }, { on: next });
 }
 
 // 켜진 조명은 제 빛 색으로, 켜진 다른 기기는 한 가지 색으로 칠한다.
@@ -22,24 +22,41 @@ export function paint(el, device, state) {
 
 const SEND_DELAY_MS = 150; // 키보드로 연달아 움직일 때 한 번만 보낸다
 
-function slider({ label, min, max, step, read, text, empty = () => '모름', decorate, onPreview, onCommit }) {
+// edit(value) 는 그 값으로 바꾸는 { command, patch } 를 준다.
+function slider({ id, field, label, min, max, step, read, text, empty = () => '모름', decorate, edit }) {
   const output = h('output', {});
   const input = h('input', { type: 'range', min, max, step, 'aria-label': label });
   const el = h('div', { class: 'control' }, h('div', { class: 'control-head' }, h('span', {}, label), output), input);
-  let timer = 0;
-  const commit = () => {
-    clearTimeout(timer);
-    timer = setTimeout(() => onCommit(Number(input.value)), SEND_DELAY_MS);
+  let rest = 0; // 손대기 전의 손잡이 값
+  let pointer = null; // 손잡이를 누르고 있는 포인터
+  const settle = () => { if (pointer === null) store.release(id, field, SEND_DELAY_MS); };
+  // 제자리에 놓으면 change 가 오지 않으므로 포인터가 떨어지는 것을 직접 본다. 손잡이 밖에서 놓기도 한다.
+  const onPointerEnd = (e) => {
+    if (e.pointerId !== pointer) return;
+    pointer = null;
+    document.removeEventListener('pointerup', onPointerEnd, true);
+    document.removeEventListener('pointercancel', onPointerEnd, true);
+    if (e.type === 'pointercancel') store.dropDraft(id, field);
+    else settle();
   };
-  input.addEventListener('input', () => { clearTimeout(timer); onPreview(Number(input.value)); });
-  input.addEventListener('change', commit);
-  input.addEventListener('pointercancel', commit);
+  input.addEventListener('pointerdown', (e) => {
+    pointer = e.pointerId;
+    document.addEventListener('pointerup', onPointerEnd, true);
+    document.addEventListener('pointercancel', onPointerEnd, true);
+  });
+  input.addEventListener('input', () => {
+    const value = Number(input.value);
+    store.draft(id, field, { ...edit(value), moved: value !== rest });
+    settle();
+  });
+  input.addEventListener('change', settle);
   return {
     el,
     update(state, enabled) {
       const value = read(state);
       input.disabled = !enabled;
       if (value != null && Number(input.value) !== value) input.value = value;
+      if (!store.hasDraft(id, field)) rest = Number(input.value);
       const shown = value == null ? empty(state) : text(value);
       setText(output, shown);
       input.setAttribute('aria-valuetext', shown);
@@ -53,10 +70,9 @@ function rangeSlider(id, spec, { label, field, minStep = 1, text, empty, classNa
   const min = spec.min ?? 0;
   const max = spec.max ?? 100;
   const control = slider({
-    label, min, max, step: Math.max(spec.step ?? 1, minStep), text, empty, decorate,
+    id, field, label, min, max, step: Math.max(spec.step ?? 1, minStep), text, empty, decorate,
     read: (state) => state[field],
-    onPreview: (value) => store.preview(id, field, patch(value)),
-    onCommit: (value) => store.send(id, field, { action: spec.name, value }, patch(value)),
+    edit: (value) => ({ command: { action: spec.name, value }, patch: patch(value) }),
   });
   control.el.classList.add(className);
   return [control];
@@ -65,15 +81,13 @@ function rangeSlider(id, spec, { label, field, minStep = 1, text, empty, classNa
 function colorSliders(id, spec) {
   const colorNow = () => store.viewState(store.getDevice(id)).color ?? { hue: 30, saturation: 80 };
   const part = (label, key, max, className, text, decorate) => {
-    const patch = (value) => ({ color: { ...colorNow(), [key]: value }, color_temp: null });
     const control = slider({
-      label, min: 0, max, step: 1, text, decorate,
+      id, field: key, label, min: 0, max, step: 1, text, decorate,
       empty: (state) => (state.color_temp ? '색온도 사용 중' : '모름'),
       read: (state) => state.color?.[key],
-      onPreview: (value) => store.preview(id, 'color', patch(value)),
-      onCommit: (value) => {
-        const next = patch(value);
-        store.send(id, 'color', { action: spec.name, color: next.color }, next);
+      edit: (value) => {
+        const color = { ...colorNow(), [key]: value };
+        return { command: { action: spec.name, color }, patch: { color, color_temp: null } };
       },
     });
     control.el.classList.add(className);
@@ -92,14 +106,13 @@ function heatingStepper(id, spec) {
   const max = spec.max ?? 30;
   const step = spec.step ?? 0.5;
   const value = h('output', { class: 'target', 'aria-live': 'polite' });
-  let timer = 0;
   const move = (direction) => {
     const now = store.viewState(store.getDevice(id)).heating_target ?? clamp(20, min, max);
     const target = clamp(snap(now + direction * step, step), min, max);
-    store.preview(id, 'heating_target', { heating_target: target });
-    clearTimeout(timer);
-    timer = setTimeout(() => store.send(id, 'heating_target',
-      { action: spec.name, value: target }, { heating_target: target }), 600);
+    store.draft(id, 'heating_target', {
+      command: { action: spec.name, value: target }, patch: { heating_target: target }, moved: true,
+    });
+    store.release(id, 'heating_target', 600);
   };
   const down = h('button', { type: 'button', class: 'step', 'aria-label': '목표 온도 내리기', onclick: () => move(-1) }, icon('minus'));
   const up = h('button', { type: 'button', class: 'step', 'aria-label': '목표 온도 올리기', onclick: () => move(1) }, icon('add'));
@@ -207,7 +220,10 @@ export function openSheet(id) {
   // 제목부터 읽히게 한다. 이름 칸에 포커스가 가면 키보드가 올라온다.
   title.focus({ preventScroll: true });
   close.addEventListener('click', () => dialog.close());
-  dialog.addEventListener('close', () => { if (current?.dialog === dialog) current = null; });
+  dialog.addEventListener('close', () => {
+    store.finishDrafts(id);
+    if (current?.dialog === dialog) current = null;
+  });
 
   current = {
     dialog,

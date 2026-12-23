@@ -38,12 +38,13 @@ const SILENCE_LIMIT_MS = 35_000;
 
 // EventSource 대신 fetch 로 SSE 를 읽는다. 401 을 구분할 수 있고,
 // ping 주석도 보이므로 조용히 죽은 연결을 알아챈다.
+// connect 는 언제 불러도 새로 붙고, close 뒤에도 다시 부를 수 있다.
 export function openEvents({ onEvent, onLost }) {
   let current = null;
   let retryTimer = 0;
   let failures = 0;
 
-  async function connect() {
+  async function open() {
     clearTimeout(retryTimer);
     current?.abort();
     const attempt = current = new AbortController();
@@ -78,12 +79,11 @@ export function openEvents({ onEvent, onLost }) {
     }
     if (attempt !== current) return;
     onLost();
-    retryTimer = setTimeout(connect, Math.min(1000 * 2 ** failures++, 10_000));
+    retryTimer = setTimeout(open, Math.min(1000 * 2 ** failures++, 10_000));
   }
 
-  connect();
   return {
-    reconnect() { failures = 0; connect(); },
+    connect() { failures = 0; open(); },
     close() {
       clearTimeout(retryTimer);
       const attempt = current;

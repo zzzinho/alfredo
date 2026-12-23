@@ -22,6 +22,10 @@ const SCREENS = {
 let events = null;
 let screen = null;
 let revealTimer = 0;
+let resumeTimer = 0;
+
+// 돌아와서 이 시간 안에 새 상태를 받으면 끊겼다고 알리지 않는다.
+const RESUME_GRACE_MS = 2000;
 
 function closeDialogs() {
   for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
@@ -45,6 +49,7 @@ function showScreen() {
 function showLogin() {
   if (!loginView.hidden) return;
   clearTimeout(revealTimer);
+  endResume();
   events?.close();
   events = null;
   closeDialogs();
@@ -63,9 +68,39 @@ function showLogin() {
 function start() {
   loginView.hidden = true;
   showScreen();
-  events = openEvents({ onEvent, onLost() { reveal(); store.linkLost(); } });
+  events = openEvents({ onEvent, onLost });
+  if (document.hidden) store.suspend();
+  else connect();
+}
+
+// 숨은 탭은 SSE 를 잡지 않는다. HTTP/1.1 은 호스트당 연결이 6개라 탭 여섯이면 조작까지 막힌다.
+function connect() {
+  if (document.hidden || !events) return;
+  events.connect();
   // 로그인이 필요한지 곧 알게 된다. 그 전에 빈 화면이 번쩍이지 않게 잠깐 기다린다.
-  revealTimer = setTimeout(reveal, 500);
+  if (shell.hidden) revealTimer = setTimeout(reveal, 500);
+}
+
+function onVisibility() {
+  if (!events) return;
+  endResume();
+  if (document.hidden) {
+    events.close();
+    store.suspend();
+    return;
+  }
+  resumeTimer = setTimeout(() => { endResume(); store.linkLost(); }, RESUME_GRACE_MS);
+  connect();
+}
+
+function endResume() {
+  clearTimeout(resumeTimer);
+  resumeTimer = 0;
+}
+
+function onLost() {
+  reveal();
+  if (!resumeTimer) store.linkLost();
 }
 
 function reveal() {
@@ -75,6 +110,7 @@ function reveal() {
 
 function onEvent(event, data) {
   reveal();
+  endResume();
   const finished = event === 'commission' && data.status !== 'running' && location.hash !== '#/add';
   store.applyEvent(event, data);
   if (finished) toast(data.message, data.status === 'succeeded' ? 'info' : 'error');
@@ -114,9 +150,8 @@ $('login-form').addEventListener('submit', (e) => {
 for (const link of document.querySelectorAll('.tabs a')) link.prepend(icon(link.dataset.icon));
 addEventListener('hashchange', () => { if (screen) showScreen(); });
 
-// iOS 는 화면이 가려지면 연결을 얼린다. 돌아오면 묻지 않고 새로 붙는다.
-document.addEventListener('visibilitychange', () => { if (!document.hidden) events?.reconnect(); });
-addEventListener('pageshow', (e) => { if (e.persisted) events?.reconnect(); });
-addEventListener('online', () => events?.reconnect());
+document.addEventListener('visibilitychange', onVisibility);
+addEventListener('pageshow', (e) => { if (e.persisted) connect(); });
+addEventListener('online', connect);
 
 start();

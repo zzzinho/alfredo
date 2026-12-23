@@ -1,0 +1,101 @@
+# matterjs-server 실측용. 실행: docker compose -f r2-compose.yml up -d
+# WS: ws://localhost:25580/ws, 대시보드: http://localhost:25580/
+# 수동 페어링 코드: light 34970112332, lock 24970112330, thermostat 14970112338,
+#                 sensor 04970112335, plug 01693312333 (passcode 는 모두 20202021)
+# 센서/플러그 물리 조작: curl -X POST localhost:25081/contact/booleanState/stateValue -d false
+#                        curl -X POST localhost:25082/plug/onOff/onOff -d true
+name: r2-matter
+x-chip: &chip
+  image: connectedhomeip/chip-cert-bins:ad9cf715421da92c3e6fb17c3086b900cf281c5b
+# CHIP 앱은 첫 비-loopback 인터페이스의 MAC 으로 mDNS 호스트명을 만든다. Docker Desktop 컨테이너에는
+# MAC 이 0 인 터널 인터페이스가 먼저 있어 모든 CHIP 컨테이너가 같은 호스트명(000000000000)을 광고한다.
+# 컨테이너마다 IP 가 다르면 주소가 섞여 커미셔닝이 실패하므로, CHIP 앱은 한 네트워크 네임스페이스를
+# 공유하고 포트를 나눈다.
+x-virt: &virt
+  image: ghcr.io/matter-js/matterjs-server:stable
+  entrypoint: ["node", "/app/virt.mjs"]
+  healthcheck: { disable: true }
+  configs: [{ source: r2-virt, target: /app/virt.mjs }]
+  networks: [r2-net]
+services:
+  server:
+    image: ghcr.io/matter-js/matterjs-server:stable
+    container_name: r2-server
+    # 시험용 인증서를 쓰는 가상 기기는 --enable-test-net-dcl 없이는 attestation-rejected 로 거부된다. 실제 배포에서는 뺀다.
+    command: ["--storage-path", "/data", "--port", "5580", "--enable-test-net-dcl"]
+    volumes: [r2-data:/data]
+    ports: ["127.0.0.1:25580:5580"]
+    networks: [r2-net]
+  light:
+    <<: *chip
+    container_name: r2-light
+    networks: [r2-net]
+    command: /root/chip-lighting-app --discriminator 3840 --passcode 20202021 --KVS /tmp/kvs
+  lock:
+    <<: *chip
+    container_name: r2-lock
+    network_mode: "service:light"
+    command: /root/chip-lock-app --secured-device-port 5541 --discriminator 3000 --passcode 20202021 --KVS /tmp/kvs
+  thermostat:
+    <<: *chip
+    container_name: r2-thermostat
+    network_mode: "service:light"
+    command: /root/thermostat-app --secured-device-port 5542 --discriminator 2000 --passcode 20202021 --KVS /tmp/kvs
+  sensor:
+    <<: *virt
+    container_name: r2-sensor
+    environment: { R2_KIND: sensor, R2_DISC: "1000", MATTER_STORAGE_PATH: /tmp/m }
+    ports: ["127.0.0.1:25081:8080"]
+  plug:
+    <<: *virt
+    container_name: r2-plug
+    environment: { R2_KIND: plug, R2_DISC: "500", MATTER_STORAGE_PATH: /tmp/m }
+    ports: ["127.0.0.1:25082:8080"]
+configs:
+  r2-virt:
+    content: |
+      import http from "node:http";
+      import { ServerNode, Endpoint, VendorId } from "@matter/main";
+      import { OnOffPlugInUnitDevice } from "@matter/main/devices/on-off-plug-in-unit";
+      import { ContactSensorDevice } from "@matter/main/devices/contact-sensor";
+      import { TemperatureSensorDevice } from "@matter/main/devices/temperature-sensor";
+      import { HumiditySensorDevice } from "@matter/main/devices/humidity-sensor";
+
+      const env = process.env;
+      const kind = env.R2_KIND, disc = Number(env.R2_DISC), port = Number(env.R2_PORT || 5540);
+      const node = await ServerNode.create({
+        id: "r2-" + kind,
+        network: { port },
+        commissioning: { passcode: 20202021, discriminator: disc },
+        productDescription: { name: "r2 " + kind, deviceType: kind === "plug" ? 0x010a : 0x0015 },
+        basicInformation: { vendorName: "R2 Test", vendorId: VendorId(0xfff1), productName: "R2 " + kind, productLabel: "R2 " + kind, productId: 0x8000, nodeLabel: "", serialNumber: "R2-" + kind, uniqueId: "r2-" + kind },
+      });
+      const eps = {};
+      const add = (id, type, state) => (eps[id] = new Endpoint(type, { id, ...state }));
+      if (kind === "plug") add("plug", OnOffPlugInUnitDevice, {});
+      else {
+        add("contact", ContactSensorDevice, { booleanState: { stateValue: true } });
+        add("temp", TemperatureSensorDevice, { temperatureMeasurement: { measuredValue: 2150, minMeasuredValue: -1000, maxMeasuredValue: 5000 } });
+        add("hum", HumiditySensorDevice, { relativeHumidityMeasurement: { measuredValue: 4500, minMeasuredValue: 0, maxMeasuredValue: 10000 } });
+      }
+      for (const e of Object.values(eps)) await node.add(e);
+      await node.start();
+      console.log("PAIRING", JSON.stringify(node.state.commissioning.pairingCodes));
+      // 물리 조작 흉내: POST /<endpoint id>/<cluster>/<attribute>, body = JSON 값
+      http.createServer(async (q, r) => {
+        let b = ""; for await (const c of q) b += c;
+        const [, ep, cl, at] = q.url.split("/");
+        try { await eps[ep].set({ [cl]: { [at]: JSON.parse(b) } }); r.end("ok"); }
+        catch (e) { r.statusCode = 400; r.end(String(e)); }
+      }).listen(Number(env.R2_CTRL || 8080));
+volumes:
+  r2-data:
+    name: r2-data
+networks:
+  r2-net:
+    name: r2-net
+    enable_ipv6: true
+    ipam:
+      config:
+        - subnet: 172.31.25.0/24
+        - subnet: fd11:a1f0:d025::/64

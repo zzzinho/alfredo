@@ -1,0 +1,23 @@
+// Package httpapi 는 docs/API.md 의 HTTP API 와 웹 UI 정적 파일을 제공한다.
+package httpapi
+
+import (
+	"context"
+
+	"github.com/zzzinho/alfredo/internal/home"
+)
+
+// Home 은 이 패키지가 쓰는 기기 서비스다. 구현은 *home.Service 다.
+type Home interface {
+	Snapshot() home.Snapshot
+	// Subscribe 는 지금 상태와 그 뒤의 변화를 빠짐없이 준다.
+	// 받는 쪽이 너무 느리면 채널을 닫는다. 그러면 다시 구독해서 처음부터 받는다.
+	Subscribe() (snap home.Snapshot, events <-chan home.Event, cancel func())
+	// Find 는 이름이나 기기 ID 로 찾는다.
+	Find(nameOrID string) (home.Device, error)
+	Execute(ctx context.Context, id home.DeviceID, cmd home.Command) error
+	Rename(id home.DeviceID, name string) (home.Device, error)
+	RemoveNode(ctx context.Context, node uint64) error
+	// Commission 은 등록 작업을 시작하고 바로 돌아온다.
+	Commission(code string) (home.Commission, error)
+}

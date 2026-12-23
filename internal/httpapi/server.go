@@ -167,8 +167,13 @@ func (s *server) serveStatic(w http.ResponseWriter, r *http.Request) {
 	h := w.Header()
 	h.Set("Content-Security-Policy", "default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 	h.Set("Cache-Control", "no-cache")
-	if path.Ext(name) == ".shortcut" {
+	switch path.Ext(name) {
+	case ".shortcut":
 		h.Set("Content-Type", "application/octet-stream")
+	case ".woff2":
+		// embed 파일은 수정 시각이 없어 no-cache 면 열 때마다 통째로 다시 받는다. 글꼴은 파일 이름에 버전이 있다.
+		h.Set("Content-Type", "font/woff2")
+		h.Set("Cache-Control", "public, max-age=31536000, immutable")
 	}
 	http.FileServerFS(s.static).ServeHTTP(w, r)
 }

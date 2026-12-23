@@ -70,15 +70,17 @@ func TestRejectedRequests(t *testing.T) {
 }
 
 func TestStaticFiles(t *testing.T) {
-	tests := []struct{ name, target, contentType string }{
-		{"첫 화면", "/", "text/html; charset=utf-8"},
-		{"iPhone 단축어 파일은 내려받게 한다", "/alfredo.shortcut", "application/octet-stream"},
+	tests := []struct{ name, target, contentType, cacheControl string }{
+		{"첫 화면은 열 때마다 새로 확인한다", "/", "text/html; charset=utf-8", "no-cache"},
+		{"iPhone 단축어 파일은 내려받게 한다", "/alfredo.shortcut", "application/octet-stream", "no-cache"},
+		{"글꼴은 한 번만 받는다", "/font.woff2", "font/woff2", "public, max-age=31536000, immutable"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			w := do(newHandler(t, newFakeHome()), "GET", tt.target, "")
 			csp := w.Header().Get("Content-Security-Policy")
 			if w.Code != 200 || w.Header().Get("Content-Type") != tt.contentType ||
+				w.Header().Get("Cache-Control") != tt.cacheControl ||
 				w.Header().Get("X-Content-Type-Options") != "nosniff" ||
 				!strings.Contains(csp, "default-src 'self'") || strings.Contains(csp, "unsafe-inline") {
 				t.Errorf("응답 = %d %v", w.Code, w.Header())

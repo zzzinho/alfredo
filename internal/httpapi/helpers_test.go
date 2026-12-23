@@ -108,6 +108,7 @@ func newHandlerAt(t *testing.T, h Home, tokensPath string) http.Handler {
 			"index.html":       {Data: []byte("<!doctype html><title>Alfredo</title>")},
 			"css/app.css":      {Data: []byte("body{}")},
 			"alfredo.shortcut": {Data: []byte("AEA1")},
+			"font.woff2":       {Data: []byte("wOF2")},
 		},
 		Password:   testPassword,
 		TokensPath: tokensPath,

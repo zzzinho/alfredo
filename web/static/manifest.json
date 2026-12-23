@@ -6,10 +6,11 @@
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#101513",
-  "theme_color": "#101513",
+  "background_color": "#11151a",
+  "theme_color": "#11151a",
   "icons": [
     { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" },
-    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ]
 }

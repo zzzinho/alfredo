@@ -93,7 +93,7 @@ export function addScreen() {
     title: '기기 추가',
     el: h('div', { class: 'screen-form' },
       h('h1', {}, '기기 추가'), form, jobs,
-      h('section', { class: 'aside' },
+      h('section', {},
         h('h2', {}, 'iPhone 홈 앱에 이미 있는 기기'),
         h('p', {}, '홈 앱에서 기기 설정을 열고 "페어링 모드 켜기"를 누르면 새 코드가 나옵니다. 그 코드를 여기에 넣으면 두 곳에서 함께 쓸 수 있습니다.'))),
     render,

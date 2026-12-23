@@ -5,15 +5,17 @@
   <title>Alfredo</title>
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="light dark">
-  <meta name="theme-color" content="#dfe4e0" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#101513" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#dee3e8" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#11151a" media="(prefers-color-scheme: dark)">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Alfredo">
   <meta name="format-detection" content="telephone=no">
   <link rel="manifest" href="/manifest.json">
-  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="preload" href="/fonts/galmuri11-condensed-2.40.4.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/galmuri11-bold-2.40.4.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/style.css">
   <script type="module" src="/app.js"></script>
 </head>
@@ -23,7 +25,10 @@
   <main id="login" class="login" hidden>
     <h1>Alfredo</h1>
     <form id="login-form">
-      <label for="password">비밀번호</label>
+      <div class="gate">
+        <label for="password">비밀번호</label>
+        <div class="husky" aria-hidden="true"></div>
+      </div>
       <input id="password" type="password" autocomplete="current-password" required aria-describedby="login-error">
       <p id="login-error" class="error" role="alert"></p>
       <button class="primary" type="submit">로그인</button>

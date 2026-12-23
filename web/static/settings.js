@@ -1,6 +1,7 @@
 // 연결 토큰, 연결 방법, 로그아웃.
 import { request } from './api.js';
-import { busy, confirmDialog, copyField, h, icon, toast } from './dom.js';
+import { busy, confirmDialog, copyField, h, toast } from './dom.js';
+import { icon } from './icons.js';
 import * as store from './store.js';
 import { METHODS } from './connections.js';
 

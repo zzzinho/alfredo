@@ -1,5 +1,6 @@
 import { openEvents, request, setUnauthorizedHandler } from './api.js';
-import { busy, icon, setText, toast } from './dom.js';
+import { busy, setText, toast } from './dom.js';
+import { icon } from './icons.js';
 import * as store from './store.js';
 import { devicesScreen } from './devices.js';
 import { renderSheet } from './sheet.js';

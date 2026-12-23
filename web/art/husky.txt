@@ -1,0 +1,31 @@
+# 허스키의 도트 원본. 고친 뒤 node web/art/draw.mjs 로 그림 파일을 다시 만든다.
+# 글자 하나가 도트 하나다. 대괄호는 이름과, 겹칠 때의 가로·세로 위치다. 앱 아이콘은 몸의 위 9줄(얼굴과 목줄)이다.
+g = #6b7886  털
+w = #f7fafc  흰 털
+n = #12161b  눈과 코
+r = #a34e33  목줄
+
+[body 0 0]
+.gg....gg.
+.ggg..ggg.
+.gggggggg.
+gggggggggg
+gwwwggwwwg
+gwnwwwwnwg
+gwwwnnwwwg
+.wwwwwwww.
+..rrrrrr..
+.ggwwwwgg.
+.ggwwwwgg.
+.wwwwwwww.
+
+[tail 9 8]
+.gg
+..g
+ggg
+
+[eye-shut 2 5]
+g
+
+[eye-shut 7 5]
+g

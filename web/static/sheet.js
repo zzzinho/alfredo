@@ -1,6 +1,7 @@
 // 기기 하나의 시트. 조절, 이름 바꾸기, 삭제.
 import { request } from './api.js';
-import { busy, confirmDialog, h, icon, openDialog, setText, toast } from './dom.js';
+import { busy, confirmDialog, h, openDialog, setText, toast } from './dom.js';
+import { icon } from './icons.js';
 import * as store from './store.js';
 import { canSwitch, clamp, describe, hueColor, hueName, kelvinColor, kindOf, lampColor, snap, switchAction } from './model.js';
 
@@ -18,6 +19,14 @@ export function paint(el, device, state) {
   el.dataset.power = !on ? 'off' : device.kind === 'light' ? 'lamp' : 'on';
   if (device.kind === 'light') el.style.setProperty('--lamp', lampColor(state));
   el.style.setProperty('--level', `${state.brightness ?? 100}%`);
+}
+
+// 이어지는 색을 칸으로 나눈 띠로 칠한다. at 은 띠의 왼쪽 끝을 0, 오른쪽 끝을 1 로 본 칸의 가운데다.
+const BANDS = 12;
+function paintBands(input, colorAt) {
+  const stops = Array.from({ length: BANDS }, (_, i) =>
+    `${colorAt((i + 0.5) / BANDS)} ${(i / BANDS) * 100}% ${((i + 1) / BANDS) * 100}%`);
+  input.style.setProperty('--paint', `linear-gradient(to right, ${stops.join(', ')})`);
 }
 
 const SEND_DELAY_MS = 150; // 키보드로 연달아 움직일 때 한 번만 보낸다
@@ -94,10 +103,12 @@ function colorSliders(id, spec) {
     return control;
   };
   return [
-    part('색', 'hue', 360, 'hue', hueName, (input, { color }) =>
-      input.style.setProperty('--thumb', hueColor({ hue: color?.hue ?? 0, saturation: 100 }))),
+    part('색', 'hue', 360, 'hue', hueName, (input, { color }) => {
+      paintBands(input, (at) => hueColor({ hue: at * 360, saturation: 100 }));
+      input.style.setProperty('--thumb', hueColor({ hue: color?.hue ?? 0, saturation: 100 }));
+    }),
     part('색 진하기', 'saturation', 100, 'saturation', (v) => `${v}%`, (input, { color }) =>
-      input.style.setProperty('--full', hueColor({ hue: color?.hue ?? 0, saturation: 100 }))),
+      paintBands(input, (at) => hueColor({ hue: color?.hue ?? 0, saturation: at * 100 }))),
   ];
 }
 
@@ -139,11 +150,7 @@ const CONTROLS = {
     text: (v) => `${v < 3300 ? '따뜻한 빛' : v < 5000 ? '자연스러운 빛' : '차가운 빛'} ${v}K`,
     empty: (state) => (state.color ? '색 사용 중' : '모름'),
     patch: (color_temp) => ({ color_temp, color: null }),
-    decorate: (input) => {
-      input.style.setProperty('--warm', kelvinColor(spec.min));
-      input.style.setProperty('--mid', kelvinColor((spec.min + spec.max) / 2));
-      input.style.setProperty('--cool', kelvinColor(spec.max));
-    },
+    decorate: (input) => paintBands(input, (at) => kelvinColor(spec.min + (spec.max - spec.min) * at)),
   }),
   set_color: colorSliders,
   set_heating_target: heatingStepper,

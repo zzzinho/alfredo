@@ -77,6 +77,7 @@ export function devicesScreen() {
   const readingSection = h('section', { 'aria-labelledby': 'readings-title' },
     h('h2', { id: 'readings-title' }, '문과 센서'), readings);
   const empty = h('div', { class: 'empty' },
+    h('div', { class: 'husky', 'aria-hidden': 'true' }),
     h('p', {}, '아직 등록한 기기가 없습니다.'),
     h('a', { class: 'primary', href: '#/add' }, '첫 기기 추가'));
   const body = h('div', { class: 'house' }, controlSection, readingSection);

@@ -19,7 +19,7 @@ func TestDevicesFromRealNodes(t *testing.T) {
 		actions string
 	}{
 		{"색 조명은 밝기, 색온도, 색을 조작한다", light, "1-1", home.KindLight,
-			`{"on":false,"brightness":100,"color_temp":4000,"color":{"hue":0,"saturation":0}}`,
+			`{"on":false,"brightness":100,"color_temp":4000}`,
 			`[` + onOff + `,` + brightness + `,{"name":"set_color_temp","min":2203,"max":6494,"step":1,"unit":"K"},{"name":"set_color"}]`},
 		{"도어락은 상태만 보인다", lock, "2-1", home.KindLock, `{"lock":"locked"}`, `[]`},
 		{"온도조절기는 난방 목표를 조작한다", thermostat, "3-1", home.KindThermostat,
@@ -66,6 +66,8 @@ func TestStateFromAttributes(t *testing.T) {
 		{"최대 밝기는 100%다", attrs{"1/8/0": "200", "1/8/2": "10", "1/8/3": "200"}, `{"brightness":100}`},
 		{"밝기 범위를 모르면 1~254 로 본다", attrs{"1/8/0": "128"}, `{"brightness":51}`},
 		{"색조와 채도는 최댓값이 360 과 100 이다", attrs{"1/768/65532": "1", "1/768/0": "254", "1/768/1": "254"}, `{"color":{"hue":360,"saturation":100}}`},
+		{"색온도로 켜진 조명은 예전 색을 보여 주지 않는다", attrs{"1/768/65532": "17", "1/768/8": "2", "1/768/7": "250", "1/768/0": "169", "1/768/1": "254"}, `{"color_temp":4000}`},
+		{"색으로 켜진 조명은 예전 색온도를 보여 주지 않는다", attrs{"1/768/65532": "17", "1/768/8": "0", "1/768/7": "250", "1/768/0": "169", "1/768/1": "254"}, `{"color":{"hue":240,"saturation":100}}`},
 		{"null 인 값은 비운다", attrs{"1/6/0": "null", "1/8/0": "null", "1/513/0": "null", "1/768/65532": "17", "1/768/0": "null", "1/768/7": "null", "1/257/0": "null", "1/69/0": "null"}, `{}`},
 		{"색온도 0 은 모르는 값이다", attrs{"1/768/65532": "16", "1/768/7": "0"}, `{}`},
 		{"래치까지 풀린 도어락은 unlocked 다", attrs{"1/257/0": "3"}, `{"lock":"unlocked"}`},

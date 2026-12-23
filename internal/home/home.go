@@ -41,9 +41,9 @@ type Device struct {
 // State 는 기기가 가진 값만 채운다. nil 은 "그 기능이 없거나 값을 모름" 이다.
 type State struct {
 	On            *bool    `json:"on,omitempty"`
-	Brightness    *int     `json:"brightness,omitempty"` // 1~100 %
-	ColorTemp     *int     `json:"color_temp,omitempty"` // 켈빈
-	Color         *Color   `json:"color,omitempty"`
+	Brightness    *int     `json:"brightness,omitempty"`     // 1~100 %
+	ColorTemp     *int     `json:"color_temp,omitempty"`     // 켈빈. Color 와 함께 채워지지 않는다
+	Color         *Color   `json:"color,omitempty"`          // 색으로 빛날 때만
 	Lock          string   `json:"lock,omitempty"`           // "locked" | "unlocked"
 	Contact       string   `json:"contact,omitempty"`        // "open" | "closed"
 	HeatingTarget *float64 `json:"heating_target,omitempty"` // 섭씨

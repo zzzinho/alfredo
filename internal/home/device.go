@@ -27,6 +27,7 @@ const (
 	attrLevelMax            uint32 = 3
 	attrHeatingTarget       uint32 = 18
 	attrColorMireds         uint32 = 7
+	attrColorMode           uint32 = 8
 	attrColorCapabilities   uint32 = 16394
 	attrColorMiredsMin      uint32 = 16395
 	attrColorMiredsMax      uint32 = 16396
@@ -165,11 +166,12 @@ func (e endpoint) state() State {
 	if level := e.number(clusterLevel, 0); level != nil {
 		s.Brightness = new(e.levelToPercent(*level))
 	}
-	if mireds := e.number(clusterColor, attrColorMireds); e.hasColorTemp() && mireds != nil && *mireds > 0 {
+	mireds := e.number(clusterColor, attrColorMireds)
+	if e.usesColorTemp() && mireds != nil && *mireds > 0 {
 		s.ColorTemp = new(reciprocal(*mireds))
 	}
 	hue, sat := e.number(clusterColor, 0), e.number(clusterColor, 1)
-	if e.hasColor() && hue != nil && sat != nil {
+	if e.hasColor() && !e.usesColorTemp() && hue != nil && sat != nil {
 		s.Color = &Color{Hue: rescale(*hue, 254, 360), Saturation: rescale(*sat, 254, 100)}
 	}
 	if e.hasHeating() {
@@ -223,6 +225,12 @@ func rangeSpec(name Action, lo, hi, step float64, unit string) ActionSpec {
 
 func (e endpoint) hasColor() bool     { return e.colorFeatures()&featureHueSaturation != 0 }
 func (e endpoint) hasColorTemp() bool { return e.colorFeatures()&featureColorTemperature != 0 }
+
+// usesColorTemp 는 지금 색이 아니라 색온도로 빛나는지다. 쓰지 않는 쪽의 attribute 에는 예전 값이 남아 있다.
+func (e endpoint) usesColorTemp() bool {
+	const colorTemperatureMode = 2
+	return e.hasColorTemp() && (!e.hasColor() || e.numberOr(clusterColor, attrColorMode, colorTemperatureMode) == colorTemperatureMode)
+}
 
 // colorFeatures 의 두 attribute 는 비트 뜻이 같다.
 func (e endpoint) colorFeatures() uint32 {

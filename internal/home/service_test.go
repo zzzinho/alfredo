@@ -87,7 +87,7 @@ func TestRecordedEvents(t *testing.T) {
 		}
 	}
 	want := map[home.DeviceID]string{
-		"1-1": `{"on":false,"brightness":1,"color_temp":4000,"color":{"hue":113,"saturation":87}}`,
+		"1-1": `{"on":false,"brightness":1,"color":{"hue":113,"saturation":87}}`,
 		"2-1": `{"lock":"unlocked"}`,
 		"3-1": `{"heating_target":21.5,"temperature":0}`,
 		"4-1": `{"contact":"open"}`,

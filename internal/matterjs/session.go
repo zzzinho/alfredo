@@ -44,7 +44,7 @@ func (c *Client) serve(parent context.Context, h home.Handler) (connected bool, 
 	setup := time.AfterFunc(c.setupTimeout, func() { cancel(errors.New("서버가 노드 목록을 제시간에 주지 않았다")) })
 	defer setup.Stop()
 
-	conn, _, err := websocket.Dial(ctx, c.url, nil)
+	conn, _, err := websocket.Dial(ctx, c.url, &websocket.DialOptions{HTTPClient: c.http})
 	if err != nil {
 		if cause := context.Cause(ctx); cause != nil {
 			err = cause
@@ -109,6 +109,9 @@ func (s *session) read(listening func()) error {
 	if info.SDKVersion == "" {
 		return errors.New("첫 메시지가 서버 정보가 아니다")
 	}
+	if info.FabricID == 0 {
+		return errors.New("서버 정보에 compressed_fabric_id 가 없다")
+	}
 	if err := s.send(listenID, "start_listening", struct{}{}); err != nil {
 		return err
 	}
@@ -146,7 +149,9 @@ func (s *session) read(listening func()) error {
 			if err := json.Unmarshal(m.Result, &nodes); err != nil {
 				return fmt.Errorf("노드 목록 해석: %w", err)
 			}
-			s.push(func(h home.Handler) { h.Connected(info.SDKVersion, nodes) })
+			s.push(func(h home.Handler) {
+				h.Connected(home.ControllerInfo{Version: info.SDKVersion, FabricID: info.FabricID}, nodes)
+			})
 			s.push(early...)
 			ready = true
 			listening()

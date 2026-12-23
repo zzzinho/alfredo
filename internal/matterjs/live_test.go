@@ -26,9 +26,9 @@ type liveState struct {
 	nodes   map[uint64]home.Node
 }
 
-func (h *liveHome) Connected(version string, nodes []home.Node) {
+func (h *liveHome) Connected(info home.ControllerInfo, nodes []home.Node) {
 	h.updates <- func(s *liveState) {
-		s.version, s.nodes = version, map[uint64]home.Node{}
+		s.version, s.nodes = info.Version, map[uint64]home.Node{}
 		for _, n := range nodes {
 			s.nodes[n.ID] = n
 		}
@@ -71,14 +71,23 @@ func (h *liveHome) awaitValue(t *testing.T, node uint64, path, want string) {
 // TestLive 는 갓 띄운 compose.yml 환경에 대고 돈다. 서버를 내렸다 올린다.
 //
 //	docker compose up -d
-//	ALFREDO_LIVE_MATTER_URL=ws://127.0.0.1:5580/ws go test -run TestLive -v ./internal/matterjs/
+//	ALFREDO_LIVE_MATTER_URL=ws://127.0.0.1:5580/ws ALFREDO_LIVE_SENSOR_URL=http://127.0.0.1:5581 go test -run TestLive -v ./internal/matterjs/
 //	docker compose down -v
+//
+// 다른 compose 환경에 대고 돌릴 때는 COMPOSE_FILE 도 그 파일의 절대 경로로 준다.
 func TestLive(t *testing.T) {
 	url := os.Getenv("ALFREDO_LIVE_MATTER_URL")
 	if url == "" {
 		t.Skip("ALFREDO_LIVE_MATTER_URL 이 없다")
 	}
-	c := New(url, slog.New(slog.NewTextHandler(t.Output(), nil)))
+	sensorURL := os.Getenv("ALFREDO_LIVE_SENSOR_URL")
+	if sensorURL == "" {
+		t.Fatal("ALFREDO_LIVE_SENSOR_URL 이 없다. 다른 환경의 센서를 바꾸지 않도록 같은 환경의 것을 적는다")
+	}
+	c, err := New(url, slog.New(slog.NewTextHandler(t.Output(), nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
 	h := &liveHome{updates: make(chan func(*liveState), 10000)}
 	start(t, c, h)
 	h.await(t, "접속", 30*time.Second, func(s liveState) bool { return s.version != "" })
@@ -133,7 +142,7 @@ func TestLive(t *testing.T) {
 		h.awaitValue(t, ids["thermostat"], "1/513/18", "2250")
 	})
 	t.Run("센서 값이 바뀌면 알려 준다", func(t *testing.T) {
-		resp, err := http.Post("http://127.0.0.1:5581/temp/temperatureMeasurement/measuredValue", "", strings.NewReader("2380"))
+		resp, err := http.Post(sensorURL+"/temp/temperatureMeasurement/measuredValue", "", strings.NewReader("2380"))
 		succeed(t, err)
 		resp.Body.Close()
 		h.awaitValue(t, ids["sensor"], "2/1026/0", "2380")

@@ -34,6 +34,7 @@ var (
 // fakeHome 은 devices 를 가진 집이다. err 를 넣으면 조작이 모두 그 오류로 실패한다.
 type fakeHome struct {
 	devices  []home.Device
+	down     bool // 컨트롤러가 끊겨 있다
 	err      error
 	execute  func(ctx context.Context) error // 있으면 Execute 의 결과를 정한다
 	executed []string                        // "<기기 ID> <Command JSON>"
@@ -51,7 +52,7 @@ func newFakeHome() *fakeHome {
 
 func (f *fakeHome) Snapshot() home.Snapshot {
 	return home.Snapshot{
-		Controller:  home.ControllerStatus{Connected: true},
+		Controller:  home.ControllerStatus{Connected: !f.down},
 		Devices:     f.devices,
 		Commissions: []home.Commission{},
 	}

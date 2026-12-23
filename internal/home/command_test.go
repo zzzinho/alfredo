@@ -106,7 +106,7 @@ func TestExecuteNeedsController(t *testing.T) {
 	}{
 		{"아직 접속한 적이 없다", func(home.Handler) {}},
 		{"접속했다가 끊겼다", func(h home.Handler) {
-			h.Connected("test", []home.Node{plugNamed(5, "플러그")})
+			h.Connected(testInfo, []home.Node{plugNamed(5, "플러그")})
 			h.Disconnected(errors.New("EOF"))
 		}},
 	}

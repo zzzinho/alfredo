@@ -49,7 +49,7 @@ func (s *server) shortcutCommand(w http.ResponseWriter, r *http.Request) error {
 	if a, ok := koreanActions[action]; ok {
 		cmd.Action = a
 	}
-	d, err := s.home.Find(body.Device)
+	d, err := s.findForShortcut(body.Device)
 	if err != nil {
 		return err
 	}
@@ -63,12 +63,20 @@ func (s *server) shortcutCommand(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (s *server) shortcutState(w http.ResponseWriter, r *http.Request) error {
-	d, err := s.home.Find(r.URL.Query().Get("device"))
+	d, err := s.findForShortcut(r.URL.Query().Get("device"))
 	if err != nil {
 		return err
 	}
 	writeSentence(w, r, http.StatusOK, d.Name+" "+stateSentence(d))
 	return nil
+}
+
+// findForShortcut 은 컨트롤러가 끊긴 것을 기기가 없거나 꺼진 것으로 말하지 않게 한다.
+func (s *server) findForShortcut(nameOrID string) (home.Device, error) {
+	if !s.home.Snapshot().Controller.Connected {
+		return home.Device{}, home.ErrControllerDown
+	}
+	return s.home.Find(nameOrID)
 }
 
 // shortcutValue 는 숫자와 숫자 문자열을 받는다. 단축어에서 비워 둔 칸은 빈 문자열로 온다.

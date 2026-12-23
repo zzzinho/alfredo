@@ -4,6 +4,7 @@ package jsonfile
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -18,10 +19,13 @@ func Load(path string, v any) error {
 	if err != nil {
 		return err
 	}
-	return json.Unmarshal(b, v)
+	if err := json.Unmarshal(b, v); err != nil {
+		return fmt.Errorf("%s 의 내용을 읽을 수 없습니다. 내용을 고치거나, 파일을 다른 곳으로 옮기고 새로 시작해 주세요: %w", path, err)
+	}
+	return nil
 }
 
-// Save 는 같은 폴더의 임시 파일에 쓴 뒤 이름을 바꾼다. 쓰다가 죽어도 이전 내용이 남는다.
+// Save 는 같은 폴더의 임시 파일에 쓴 뒤 이름을 바꾼다. 쓰다가 죽거나 전원이 꺼져도 이전 내용이 남는다.
 func Save(path string, v any) error {
 	b, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
@@ -36,6 +40,10 @@ func Save(path string, v any) error {
 	}
 	defer os.Remove(f.Name())
 	if _, err := f.Write(b); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
 		f.Close()
 		return err
 	}

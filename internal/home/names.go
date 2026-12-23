@@ -2,7 +2,9 @@ package home
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
+	"unicode"
 
 	"golang.org/x/text/unicode/norm"
 )
@@ -18,19 +20,46 @@ var kindNames = map[Kind]string{
 	KindOther:             "기기",
 }
 
+// deviceIDShape 에 맞는 이름은 쓰지 않는다. Find 가 ID 도 받으므로 나중에 그 ID 의 기기가 생기면 겹친다.
+var deviceIDShape = regexp.MustCompile(`^\d+-\d+$`)
+
+// cleanName 은 눈에 보이지 않는 이름이면 빈 문자열을 준다.
+func cleanName(name string) string {
+	name = strings.Map(func(r rune) rune {
+		switch {
+		case unicode.IsSpace(r):
+			return ' '
+		case unicode.IsControl(r), r == '\u200b', r == '\u2060', r == '\ufeff': // 뒤의 셋은 폭 없는 공백
+			return -1
+		}
+		return r
+	}, name)
+	// 이모지를 잇는 ZWJ 같은 형식 문자는 남기되, 그것만으로는 이름이 되지 않는다.
+	if !strings.ContainsFunc(name, func(r rune) bool { return r != ' ' && !unicode.Is(unicode.Cf, r) }) {
+		return ""
+	}
+	return norm.NFC.String(strings.TrimSpace(name))
+}
+
 // nameKey 가 같으면 같은 이름이다.
 func nameKey(name string) string {
-	return norm.NFC.String(strings.ToLower(strings.Join(strings.Fields(name), "")))
+	return norm.NFC.String(strings.ToLower(strings.Join(strings.Fields(cleanName(name)), "")))
 }
 
 // defaultName 의 shared 는 같은 노드에 기기가 더 있다는 뜻이다.
 func defaultName(n Node, kind Kind, shared bool) string {
 	for _, attribute := range []uint32{5, 3} { // NodeLabel, ProductName
 		v := value[string](n, 0, clusterBasicInfo, attribute)
-		if v == nil || strings.TrimSpace(*v) == "" {
+		if v == nil {
 			continue
 		}
-		name := strings.TrimSpace(*v)
+		name := cleanName(*v)
+		if name == "" {
+			continue
+		}
+		if deviceIDShape.MatchString(nameKey(name)) {
+			return kindNames[kind] + " " + name
+		}
 		if shared {
 			name += " " + kindNames[kind]
 		}
@@ -39,28 +68,11 @@ func defaultName(n Node, kind Kind, shared bool) string {
 	return kindNames[kind]
 }
 
-// assignNames 는 devices 의 기본 이름을 저장된 이름으로 바꾸고 모두 유일하게 만든다.
-// 사용자가 정한 이름이 기본 이름 때문에 밀리지 않도록 저장된 이름부터 차지한다.
-func assignNames(devices []Device, labels map[DeviceID]string) {
-	used := map[string]bool{}
-	for _, d := range devices {
-		used[nameKey(string(d.ID))] = true // Find 가 ID 도 받으므로 남의 ID 는 이름이 될 수 없다
+// unusedName 은 base 가 쓰이고 있으면 번호를 붙인다.
+func unusedName(base string, used map[string]bool) string {
+	name := base
+	for i := 2; used[nameKey(name)]; i++ {
+		name = fmt.Sprintf("%s %d", base, i)
 	}
-	claim := func(d *Device, base string) {
-		d.Name = base
-		for i := 2; used[nameKey(d.Name)]; i++ {
-			d.Name = fmt.Sprintf("%s %d", base, i)
-		}
-		used[nameKey(d.Name)] = true
-	}
-	for i := range devices {
-		if label := labels[devices[i].ID]; label != "" {
-			claim(&devices[i], label)
-		}
-	}
-	for i := range devices {
-		if labels[devices[i].ID] == "" {
-			claim(&devices[i], devices[i].Name)
-		}
-	}
+	return name
 }

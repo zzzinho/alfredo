@@ -121,7 +121,7 @@ func deviceEndpoints(n Node) []endpoint {
 	return []endpoint{{node: n, id: 1}}
 }
 
-// device 는 이름을 뺀 기기다. 이름은 다른 기기와 함께 정해야 한다.
+// device 는 이름을 뺀 기기다.
 func (e endpoint) device(connected bool) Device {
 	d := Device{
 		ID:      e.deviceID(),
@@ -138,6 +138,13 @@ func (e endpoint) device(connected bool) Device {
 		d.Product = *v
 	}
 	return d
+}
+
+// described 는 이름을 정할 만큼 읽었는지다. 컨트롤러는 노드를 읽는 동안 attribute 가 빈 노드를 준다.
+func (e endpoint) described() bool {
+	_, product := e.node.Attributes[fmt.Sprintf("0/%d/3", clusterBasicInfo)]
+	_, types := e.node.Attributes[fmt.Sprintf("%d/%d/0", e.id, clusterDescriptor)]
+	return product && types
 }
 
 func (e endpoint) kind() Kind {

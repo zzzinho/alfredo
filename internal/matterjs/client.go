@@ -8,6 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
+	"net/http"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -20,6 +23,7 @@ const discoveryTimeoutSeconds = 120
 // Client 는 matterjs-server 하나와의 연결이다. Run 이 도는 동안에만 명령을 보낼 수 있다.
 type Client struct {
 	url     string
+	http    *http.Client // nil 이면 기본 클라이언트
 	log     *slog.Logger
 	session atomic.Pointer[session] // 노드 목록을 받은 연결. 없으면 nil
 
@@ -30,16 +34,30 @@ type Client struct {
 
 var _ home.Controller = (*Client)(nil)
 
-func New(url string, log *slog.Logger) *Client {
+// New 의 url 은 "ws://주소/ws" 나 "unix:///절대/경로.sock" 이다.
+func New(url string, log *slog.Logger) (*Client, error) {
+	var client *http.Client
+	if socket, ok := strings.CutPrefix(url, "unix://"); ok {
+		if !filepath.IsAbs(socket) {
+			return nil, fmt.Errorf("컨트롤러 주소 %q: 유닉스 소켓은 unix:///절대/경로.sock 처럼 적어 주세요", url)
+		}
+		client = &http.Client{Transport: &http.Transport{
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				return new(net.Dialer).DialContext(ctx, "unix", socket)
+			},
+		}}
+		url = "ws://localhost/ws"
+	}
 	return &Client{
+		http:         client,
 		url:          url,
 		log:          log,
 		minBackoff:   500 * time.Millisecond,
-		maxBackoff:   30 * time.Second,
+		maxBackoff:   10 * time.Second,
 		setupTimeout: 30 * time.Second,
 		pingInterval: 15 * time.Second,
 		pingTimeout:  10 * time.Second,
-	}
+	}, nil
 }
 
 // Run 은 ctx 가 끝날 때까지 돌아오지 않는다. h 는 모두 이 goroutine 에서 부른다.

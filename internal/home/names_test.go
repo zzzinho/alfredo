@@ -2,6 +2,7 @@ package home_test
 
 import (
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -28,7 +29,7 @@ func TestDefaultNames(t *testing.T) {
 		{"번호를 붙인 이름도 겹치지 않는다", []home.Node{plugNamed(1, "P 2"), plugNamed(2, "P"), plugNamed(3, "P")},
 			nameMap{"1-1": "P 2", "2-1": "P", "3-1": "P 3"}},
 		{"다른 기기의 ID 는 이름이 되지 않는다", []home.Node{plugNamed(1, "2-1"), plugNamed(2, "P")},
-			nameMap{"1-1": "2-1 2", "2-1": "P"}},
+			nameMap{"1-1": "플러그 2-1", "2-1": "P"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -50,13 +51,15 @@ func TestRename(t *testing.T) {
 		{"앞뒤 공백을 없앤다", "  거실 등 ", nameMap{"1-1": "P", "2-1": "거실 등"}},
 		{"자기 이름은 다시 쓸 수 있다", "p2", nameMap{"1-1": "P", "2-1": "p2"}},
 		{"풀어쓴 한글은 합쳐서 저장한다", nfdLiving, nameMap{"1-1": "P", "2-1": "거실"}},
+		{"제어 문자와 폭 없는 공백은 없앤다", "\u200b거\x07실\n등", nameMap{"1-1": "P", "2-1": "거실 등"}},
+		{"합친 이모지는 그대로 둔다", "👩\u200d🍳 등", nameMap{"1-1": "P", "2-1": "👩\u200d🍳 등"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "labels.json")
 			nodes := []home.Node{plugNamed(1, "P"), plugNamed(2, "P")}
 			s, ctrl := newService(t, path)
-			ctrl.handler.Connected("test", nodes)
+			ctrl.handler.Connected(testInfo, nodes)
 			d, err := s.Rename("2-1", tt.input)
 			if err != nil {
 				t.Fatal(err)
@@ -69,7 +72,7 @@ func TestRename(t *testing.T) {
 			}
 			// 새로 띄운 서비스도 같은 이름을 본다.
 			again, ctrl := newService(t, path)
-			ctrl.handler.Connected("test", nodes)
+			ctrl.handler.Connected(testInfo, nodes)
 			for _, svc := range []*home.Service{s, again} {
 				if got := names(svc); !maps.Equal(got, tt.want) {
 					t.Errorf("got %v, want %v", got, tt.want)
@@ -87,10 +90,11 @@ func TestRenameRefuses(t *testing.T) {
 		want  error
 	}{
 		{"빈 이름", "2-1", " \t", home.ErrInvalid},
+		{"보이지 않는 문자뿐인 이름", "2-1", "\u200b\x07\u200d", home.ErrInvalid},
 		{"없는 기기", "9-1", "거실", home.ErrNotFound},
 		{"대소문자와 공백만 다른 남의 이름", "2-1", "caf\u00e9LAMP", home.ErrNameTaken},
 		{"정규화만 다른 남의 이름", "2-1", "Cafe\u0301 Lamp", home.ErrNameTaken},
-		{"남의 ID", "2-1", "1-1", home.ErrNameTaken},
+		{"나중에 다른 기기의 것이 될 수 있는 ID", "2-1", "7-1", home.ErrNameTaken},
 	}
 	s, _ := connected(t, plugNamed(1, "Caf\u00e9 Lamp"), plugNamed(2, "P"))
 	for _, tt := range tests {
@@ -108,7 +112,10 @@ func TestRenameRefuses(t *testing.T) {
 func TestRenameKeepsOldNameWhenSaveFails(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "file")
 	s, ctrl := newService(t, filepath.Join(dir, "labels.json"))
-	ctrl.handler.Connected("test", []home.Node{plugNamed(1, "P")})
+	ctrl.handler.Connected(testInfo, []home.Node{plugNamed(1, "P")})
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(dir, nil, 0o600); err != nil { // 폴더 자리에 파일이 있다
 		t.Fatal(err)
 	}
@@ -120,13 +127,137 @@ func TestRenameKeepsOldNameWhenSaveFails(t *testing.T) {
 	}
 }
 
-func TestNewServiceRejectsBrokenLabels(t *testing.T) {
+func TestNewServiceRejectsUnreadableLabels(t *testing.T) {
+	tests := []struct{ name, content string }{
+		{"깨진 JSON", "{"},
+		{"fabric 을 나누지 않던 예전 모양", `{"1-1": "거실 조명"}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "labels.json")
+			if err := os.WriteFile(path, []byte(tt.content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := home.NewService(&fakeController{}, path); err == nil {
+				t.Error("조용히 받아들였다. 다음 저장이 이름을 모두 지운다")
+			}
+		})
+	}
+}
+
+func TestNameStaysWithItsDevice(t *testing.T) {
+	first, second := plugNamed(1, "P"), plugNamed(2, "P")
+	rename := func(s *home.Service, id home.DeviceID, name string) {
+		if _, err := s.Rename(id, name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tests := []struct {
+		name string
+		do   func(*home.Service, home.Handler)
+		want nameMap
+	}{
+		{"첫째의 이름을 바꿔도 둘째는 그대로다", func(s *home.Service, _ home.Handler) { rename(s, "1-1", "거실") },
+			nameMap{"1-1": "거실", "2-1": "P 2"}},
+		{"첫째를 지워도 둘째는 그대로다", func(_ *home.Service, h home.Handler) { h.NodeRemoved(1) },
+			nameMap{"2-1": "P 2"}},
+		{"새 기기는 지금 보이지 않는 기기의 이름을 피한다", func(_ *home.Service, h home.Handler) {
+			h.Connected(testInfo, []home.Node{second, plugNamed(3, "P")})
+		}, nameMap{"2-1": "P 2", "3-1": "P 3"}},
+		{"사용자가 고른 이름은 보이지 않던 기기가 내놓는다", func(s *home.Service, h home.Handler) {
+			h.Connected(testInfo, []home.Node{second})
+			rename(s, "2-1", "P")
+			h.NodeChanged(first)
+		}, nameMap{"1-1": "P 2", "2-1": "P"}},
+		{"기기의 제품명이 바뀌어도 그대로다", func(_ *home.Service, h home.Handler) { h.NodeChanged(plugNamed(1, "Q")) },
+			nameMap{"1-1": "P", "2-1": "P 2"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "labels.json")
+			s, ctrl := newService(t, path)
+			ctrl.handler.Connected(testInfo, []home.Node{first, second})
+			tt.do(s, ctrl.handler)
+			var present []home.Node
+			for id := range tt.want {
+				var n uint64
+				fmt.Sscanf(string(id), "%d-1", &n)
+				present = append(present, plugNamed(n, "P"))
+			}
+			again, ctrl := newService(t, path)
+			ctrl.handler.Connected(testInfo, present)
+			for when, svc := range map[string]*home.Service{"바로": s, "다시 켠 뒤": again} {
+				if got := names(svc); !maps.Equal(got, tt.want) {
+					t.Errorf("%s: got %v, want %v", when, got, tt.want)
+				}
+			}
+		})
+	}
+}
+
+// 컨트롤러의 저장소를 비우면 노드 번호가 1부터 다시 시작한다.
+func TestNamesBelongToFabric(t *testing.T) {
+	before := home.ControllerInfo{Version: "test", FabricID: 10487776089427418670}
+	after := home.ControllerInfo{Version: "test", FabricID: 6437567941832208767}
 	path := filepath.Join(t.TempDir(), "labels.json")
-	if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
+	s, ctrl := newService(t, path)
+	ctrl.handler.Connected(before, []home.Node{plugNamed(1, "전구")})
+	if _, err := s.Rename("1-1", "거실 조명"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := home.NewService(&fakeController{}, path); err == nil {
-		t.Error("깨진 이름 파일을 조용히 받아들였다. 다음 저장이 이름을 모두 지운다")
+
+	again, ctrlAgain := newService(t, path)
+	for when, svc := range map[string]*home.Service{"켜 둔 채": s, "다시 켠 뒤": again} {
+		h := ctrl.handler
+		if svc == again {
+			h = ctrlAgain.handler
+		}
+		h.Connected(after, []home.Node{plugNamed(1, "플러그")})
+		if d, err := svc.Find("거실 조명"); !errors.Is(err, home.ErrNotFound) {
+			t.Errorf("%s: 예전 이름이 새 fabric 의 %s %q 을 가리킨다", when, d.ID, d.Product)
+		}
+		h.Connected(before, []home.Node{plugNamed(1, "전구")})
+		if got := names(svc)["1-1"]; got != "거실 조명" {
+			t.Errorf("%s: 예전 fabric 으로 돌아왔는데 이름이 %q", when, got)
+		}
+	}
+}
+
+// 컨트롤러는 노드를 읽는 동안 attribute 가 빈 노드를 먼저 주고, 다 읽으면 전체를 다시 준다.
+func TestNameWaitsUntilNodeIsRead(t *testing.T) {
+	full := plugNamed(1, "P")
+	tests := []struct {
+		name  string
+		early home.Node
+	}{
+		{"아무것도 읽지 않았다", node(1, nil)},
+		{"제품명이 아직 없다", with(full, attrs{"0/40/3": ""})},
+		{"기기 종류가 아직 없다", with(full, attrs{"1/29/0": ""})},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s, ctrl := connected(t, tt.early)
+			if got := names(s)["1-1"]; got == "" {
+				t.Error("읽는 동안에도 기기는 보여야 한다")
+			}
+			ctrl.handler.NodeChanged(full)
+			if got := names(s)["1-1"]; got != "P" {
+				t.Errorf("다 읽은 뒤의 이름 %q", got)
+			}
+		})
+	}
+}
+
+func TestDeviceAppearsWhenNameCannotBeSaved(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "file")
+	s, ctrl := newService(t, filepath.Join(dir, "labels.json"))
+	if err := os.WriteFile(dir, nil, 0o600); err != nil { // 폴더 자리에 파일이 있다
+		t.Fatal(err)
+	}
+	ctrl.handler.Connected(testInfo, []home.Node{plugNamed(1, "P"), plugNamed(2, "P")})
+	ctrl.handler.NodeRemoved(1)
+	if got, want := names(s), (nameMap{"2-1": "P 2"}); !maps.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
 	}
 }
 
@@ -137,25 +268,25 @@ func TestSavedNameLifetime(t *testing.T) {
 		gone func(h home.Handler)
 		want string
 	}{
-		{"재접속 목록에 잠깐 없던 기기는 이름을 지킨다", func(h home.Handler) { h.Connected("test", []home.Node{other}) }, "거실"},
+		{"재접속 목록에 잠깐 없던 기기는 이름을 지킨다", func(h home.Handler) { h.Connected(testInfo, []home.Node{other}) }, "거실"},
 		{"삭제된 기기의 이름은 지운다", func(h home.Handler) { h.NodeRemoved(1) }, "P"},
-		{"목록에 없는 사이 삭제돼도 이름을 지운다", func(h home.Handler) { h.Connected("test", nil); h.NodeRemoved(1) }, "P"},
+		{"목록에 없는 사이 삭제돼도 이름을 지운다", func(h home.Handler) { h.Connected(testInfo, nil); h.NodeRemoved(1) }, "P"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "labels.json")
 			nodes := []home.Node{plugNamed(1, "P"), other}
 			s, ctrl := newService(t, path)
-			ctrl.handler.Connected("test", nodes)
+			ctrl.handler.Connected(testInfo, nodes)
 			for id, name := range (nameMap{"1-1": "거실", "12-1": "부엌"}) {
 				if _, err := s.Rename(id, name); err != nil {
 					t.Fatal(err)
 				}
 			}
 			tt.gone(ctrl.handler)
-			ctrl.handler.Connected("test", nodes)
+			ctrl.handler.Connected(testInfo, nodes)
 			again, ctrl := newService(t, path)
-			ctrl.handler.Connected("test", nodes)
+			ctrl.handler.Connected(testInfo, nodes)
 			want := nameMap{"1-1": tt.want, "12-1": "부엌"}
 			for _, svc := range []*home.Service{s, again} {
 				if got := names(svc); !maps.Equal(got, want) {
@@ -172,12 +303,12 @@ func TestNameStaysUniqueWhenAbsentDeviceReturns(t *testing.T) {
 	if _, err := s.Rename("1-1", "거실"); err != nil {
 		t.Fatal(err)
 	}
-	ctrl.handler.Connected("test", []home.Node{b})
+	ctrl.handler.Connected(testInfo, []home.Node{b})
 	if _, err := s.Rename("2-1", "거실"); err != nil {
 		t.Fatal(err)
 	}
-	ctrl.handler.Connected("test", []home.Node{a, b})
-	if got, want := names(s), (nameMap{"1-1": "거실", "2-1": "거실 2"}); !maps.Equal(got, want) {
+	ctrl.handler.Connected(testInfo, []home.Node{a, b})
+	if got, want := names(s), (nameMap{"1-1": "A", "2-1": "거실"}); !maps.Equal(got, want) {
 		t.Errorf("got %v, want %v", got, want)
 	}
 }

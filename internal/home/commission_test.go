@@ -203,7 +203,9 @@ func TestPairingCodeNeverLeaks(t *testing.T) {
 	defer slog.SetDefault(before)
 	synctest.Test(t, func(t *testing.T) {
 		s, ctrl := connected(t)
+		tried := make(chan struct{})
 		ctrl.commission = func(_ context.Context, code string) (home.Node, error) {
+			<-tried
 			return home.Node{}, fmt.Errorf("commission %s: 실패", code)
 		}
 		_, invalid := s.Commission(testCode + "9")
@@ -212,6 +214,7 @@ func TestPairingCodeNeverLeaks(t *testing.T) {
 			t.Fatal(err)
 		}
 		_, busy := s.Commission(testCode)
+		close(tried)
 		synctest.Wait()
 		if invalid == nil || busy == nil || log.Len() == 0 {
 			t.Fatalf("확인할 것이 없다: %v, %v, 로그 %d바이트", invalid, busy, log.Len())

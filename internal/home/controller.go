@@ -18,10 +18,17 @@ type Controller interface {
 	Remove(ctx context.Context, node uint64) error
 }
 
+// ControllerInfo 는 접속할 때 컨트롤러가 알려 주는 자기 정보다.
+type ControllerInfo struct {
+	Version string
+	// FabricID 는 fabric 마다 다른 값(compressed fabric id)이다. 노드 번호는 한 fabric 안에서만 유일하다.
+	FabricID uint64
+}
+
 // Handler 는 컨트롤러의 변화를 받는다. 한 goroutine 에서 순서대로 불린다. 오래 막으면 안 된다.
 type Handler interface {
 	// Connected 는 접속할 때마다 전체 노드로 불린다. 목록에 없는 노드는 사라진 것이다.
-	Connected(version string, nodes []Node)
+	Connected(info ControllerInfo, nodes []Node)
 	Disconnected(err error)
 	NodeChanged(n Node) // 추가와 갱신 모두
 	NodeRemoved(id uint64)

@@ -39,7 +39,11 @@ func run(ctx context.Context) error {
 		return errors.New("ALFREDO_PASSWORD 에 웹 UI 비밀번호를 넣어 주세요")
 	}
 
-	svc, err := home.NewService(matterjs.New(matterURL, slog.Default()), filepath.Join(dataDir, "labels.json"))
+	ctrl, err := matterjs.New(matterURL, slog.Default())
+	if err != nil {
+		return err
+	}
+	svc, err := home.NewService(ctrl, filepath.Join(dataDir, "labels.json"))
 	if err != nil {
 		return err
 	}

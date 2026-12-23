@@ -12,8 +12,6 @@ import (
 	"strings"
 	"sync"
 
-	"golang.org/x/text/unicode/norm"
-
 	"github.com/zzzinho/alfredo/internal/jsonfile"
 )
 
@@ -28,25 +26,26 @@ type Service struct {
 	mu          sync.Mutex
 	status      ControllerStatus
 	nodes       map[uint64]Node
-	labels      map[DeviceID]string // 사용자가 정한 이름
-	devices     []Device            // status, nodes, labels 에서 refresh 가 만든다
-	commissions []Commission        // 오래된 것부터
+	fabric      uint64                         // 마지막으로 접속한 fabric
+	names       map[uint64]map[DeviceID]string // fabric 별 이름. 지금 보이지 않는 기기의 것도 있다
+	devices     []Device                       // status, nodes, names 에서 refresh 가 만든다
+	commissions []Commission                   // 오래된 것부터
 	subscribers map[chan Event]struct{}
 }
 
 func NewService(ctrl Controller, labelsPath string) (*Service, error) {
-	labels := map[DeviceID]string{}
-	if err := jsonfile.Load(labelsPath, &labels); err != nil {
+	names := map[uint64]map[DeviceID]string{}
+	if err := jsonfile.Load(labelsPath, &names); err != nil {
 		return nil, fmt.Errorf("기기 이름 파일 읽기: %w", err)
 	}
-	if labels == nil { // 파일 내용이 null
-		labels = map[DeviceID]string{}
+	if names == nil { // 파일 내용이 null
+		names = map[uint64]map[DeviceID]string{}
 	}
 	return &Service{
 		ctrl:        ctrl,
 		labelsPath:  labelsPath,
 		nodes:       map[uint64]Node{},
-		labels:      labels,
+		names:       names,
 		subscribers: map[chan Event]struct{}{},
 	}, nil
 }
@@ -88,7 +87,7 @@ func (s *Service) Find(nameOrID string) (Device, error) {
 }
 
 func (s *Service) Rename(id DeviceID, name string) (Device, error) {
-	name = norm.NFC.String(strings.TrimSpace(name))
+	name = cleanName(name)
 	if name == "" {
 		return Device{}, fmt.Errorf("%w. 이름을 입력해 주세요", ErrInvalid)
 	}
@@ -99,17 +98,24 @@ func (s *Service) Rename(id DeviceID, name string) (Device, error) {
 		return Device{}, ErrNotFound
 	}
 	key := nameKey(name)
+	if deviceIDShape.MatchString(key) {
+		return Device{}, ErrNameTaken
+	}
 	for _, d := range s.devices {
-		if key == string(d.ID) || d.ID != id && key == nameKey(d.Name) {
+		if d.ID != id && key == nameKey(d.Name) {
 			return Device{}, ErrNameTaken
 		}
 	}
-	labels := maps.Clone(s.labels)
-	labels[id] = name
-	if err := jsonfile.Save(s.labelsPath, labels); err != nil {
+	own := maps.Clone(s.names[s.fabric])
+	// 지금 보이지 않는 기기가 쓰던 이름이면 넘겨받는다. 그 기기는 돌아올 때 새 이름을 받는다.
+	maps.DeleteFunc(own, func(_ DeviceID, other string) bool { return key == nameKey(other) })
+	own[id] = name
+	names := maps.Clone(s.names)
+	names[s.fabric] = own
+	if err := jsonfile.Save(s.labelsPath, names); err != nil {
 		return Device{}, fmt.Errorf("기기 이름 저장: %w", err)
 	}
-	s.labels = labels
+	s.names = names
 	s.refresh()
 	return s.devices[i].clone(), nil // 이름은 순서를 바꾸지 않는다
 }
@@ -157,7 +163,15 @@ func (s *Service) refresh() {
 	for _, d := range s.devices {
 		old[d.ID] = d
 	}
-	s.devices = buildDevices(s.nodes, s.labels, s.status.Connected)
+	names := s.names[s.fabric]
+	devices, added := buildDevices(s.nodes, names, s.status.Connected)
+	s.devices = devices
+	if len(added) > 0 {
+		maps.Copy(names, added)
+		if err := jsonfile.Save(s.labelsPath, s.names); err != nil {
+			slog.Error("새 기기의 이름을 저장하지 못함. 다시 켜면 이름이 바뀔 수 있음", "err", err)
+		}
+	}
 	var changed []Device
 	for _, d := range s.devices {
 		if before, ok := old[d.ID]; !ok || !reflect.DeepEqual(before, d) {
@@ -173,18 +187,29 @@ func (s *Service) refresh() {
 	}
 }
 
-func buildDevices(nodes map[uint64]Node, labels map[DeviceID]string, connected bool) []Device {
-	var devices []Device
+// buildDevices 의 added 는 처음 본 기기에 정해 준 이름이다. 저장된 이름은 바꾸지 않는다.
+func buildDevices(nodes map[uint64]Node, names map[DeviceID]string, connected bool) (devices []Device, added map[DeviceID]string) {
+	added = map[DeviceID]string{}
+	used := map[string]bool{}
+	for _, name := range names {
+		used[nameKey(name)] = true
+	}
 	for _, n := range slices.SortedFunc(maps.Values(nodes), func(a, b Node) int { return cmp.Compare(a.ID, b.ID) }) {
 		endpoints := deviceEndpoints(n)
 		for _, e := range endpoints {
 			d := e.device(connected)
-			d.Name = defaultName(n, d.Kind, len(endpoints) > 1)
+			d.Name = names[d.ID]
+			if d.Name == "" {
+				d.Name = unusedName(defaultName(n, d.Kind, len(endpoints) > 1), used)
+				used[nameKey(d.Name)] = true
+				if e.described() {
+					added[d.ID] = d.Name
+				}
+			}
 			devices = append(devices, d)
 		}
 	}
-	assignNames(devices, labels)
-	return devices
+	return devices, added
 }
 
 func (s *Service) setStatus(status ControllerStatus) {
@@ -206,11 +231,12 @@ func (s *Service) putNode(n Node) {
 // dropNode 는 같은 노드로 두 번 불려도 된다.
 func (s *Service) dropNode(id uint64) {
 	delete(s.nodes, id)
-	before := len(s.labels)
+	names := s.names[s.fabric]
+	before := len(names)
 	prefix := fmt.Sprintf("%d-", id)
-	maps.DeleteFunc(s.labels, func(d DeviceID, _ string) bool { return strings.HasPrefix(string(d), prefix) })
-	if len(s.labels) != before {
-		if err := jsonfile.Save(s.labelsPath, s.labels); err != nil {
+	maps.DeleteFunc(names, func(d DeviceID, _ string) bool { return strings.HasPrefix(string(d), prefix) })
+	if len(names) != before {
+		if err := jsonfile.Save(s.labelsPath, s.names); err != nil {
 			slog.Error("지운 기기의 이름을 파일에서 지우지 못함", "node", id, "err", err)
 		}
 	}
@@ -250,10 +276,14 @@ func (e Event) clone() Event {
 // handler 는 컨트롤러에게만 보이는 Service 의 면이다.
 type handler struct{ s *Service }
 
-func (h handler) Connected(version string, nodes []Node) {
+func (h handler) Connected(info ControllerInfo, nodes []Node) {
 	h.s.mu.Lock()
 	defer h.s.mu.Unlock()
-	h.s.setStatus(ControllerStatus{Connected: true, Version: version})
+	h.s.setStatus(ControllerStatus{Connected: true, Version: info.Version})
+	h.s.fabric = info.FabricID
+	if h.s.names[info.FabricID] == nil {
+		h.s.names[info.FabricID] = map[DeviceID]string{}
+	}
 	// 목록에서 빠진 노드의 저장된 이름은 남긴다. 잠깐 빠진 것일 수 있다.
 	clear(h.s.nodes)
 	for _, n := range nodes {

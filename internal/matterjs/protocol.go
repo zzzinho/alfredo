@@ -25,6 +25,7 @@ type message struct {
 	Event      string          `json:"event"`
 	Data       json.RawMessage `json:"data"`
 	SDKVersion string          `json:"sdk_version"`
+	FabricID   uint64          `json:"compressed_fabric_id"`
 }
 
 func (m message) outcome(command string) (json.RawMessage, error) {

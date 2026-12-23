@@ -75,6 +75,8 @@ const (
 	plug       = 5
 )
 
+var testInfo = home.ControllerInfo{Version: "test", FabricID: 1}
+
 // newService 의 컨트롤러는 아직 접속하지 않았다.
 func newService(t *testing.T, labelsPath string) (*home.Service, *fakeController) {
 	t.Helper()
@@ -92,7 +94,7 @@ func newService(t *testing.T, labelsPath string) (*home.Service, *fakeController
 func connected(t *testing.T, nodes ...home.Node) (*home.Service, *fakeController) {
 	t.Helper()
 	s, ctrl := newService(t, filepath.Join(t.TempDir(), "labels.json"))
-	ctrl.handler.Connected("test", nodes)
+	ctrl.handler.Connected(testInfo, nodes)
 	return s, ctrl
 }
 

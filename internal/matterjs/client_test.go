@@ -6,8 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -22,6 +25,8 @@ const (
 	// compressed_fabric_id 는 실제로 받은 값이며 int64 를 넘는다.
 	serverInfo = `{"fabric_id":1,"compressed_fabric_id":10487776089427418670,"schema_version":15,"sdk_version":"matter-server/1.6.2"}`
 	oneNode    = `[{"node_id":7,"available":true,"attributes":{"1/6/0":false}}]`
+
+	firstContact = "연결 matter-server/1.6.2@10487776089427418670 7(true,false)"
 
 	// 실패할 때만 다 쓰는 넉넉한 시간이다.
 	patience = 5 * time.Second
@@ -112,8 +117,8 @@ func fakeServer(t *testing.T, serve func(*peer)) string {
 // journal 은 Handler 가 받은 호출을 한 줄씩 적는다.
 type journal chan string
 
-func (j journal) Connected(version string, nodes []home.Node) {
-	line := "연결 " + version
+func (j journal) Connected(info home.ControllerInfo, nodes []home.Node) {
+	line := fmt.Sprintf("연결 %s@%d", info.Version, info.FabricID)
 	for _, n := range nodes {
 		line += " " + describe(n)
 	}
@@ -160,13 +165,19 @@ func start(t *testing.T, c *Client, h home.Handler) {
 	})
 }
 
-func newClient(url string) *Client { return New(url, slog.New(slog.DiscardHandler)) }
+func newClient(url string) *Client {
+	c, err := New(url, slog.New(slog.DiscardHandler))
+	if err != nil {
+		panic(err)
+	}
+	return c
+}
 
 func connect(t *testing.T, serve func(*peer)) (*Client, journal) {
 	t.Helper()
 	c, j := newClient(fakeServer(t, serve)), make(journal, 100)
 	start(t, c, j)
-	j.expect(t, "연결 matter-server/1.6.2 7(true,false)")
+	j.expect(t, firstContact)
 	return c, j
 }
 
@@ -211,7 +222,7 @@ func TestRunForwardsServerChanges(t *testing.T) {
 		{
 			name:   "읽을 수 없는 변화가 오면 다시 붙어 목록을 새로 받는다",
 			frames: []string{`{"event":"attribute_updated","data":[7]}`},
-			want:   []string{"끊김", "연결 matter-server/1.6.2 7(true,false)"},
+			want:   []string{"끊김", firstContact},
 		},
 	}
 	for _, tt := range tests {
@@ -273,12 +284,70 @@ func TestRunRetriesUntilServerAppears(t *testing.T) {
 	c, j := newClient("ws"+strings.TrimPrefix(srv.URL, "http")), make(journal, 100)
 	c.maxBackoff = 40 * time.Millisecond
 	start(t, c, j)
-	j.expect(t, "연결 matter-server/1.6.2 7(true,false)")
+	j.expect(t, firstContact)
 
 	// 간격은 10, 20, 40, 40, … 으로 늘다가 멈춘다. 늘지 않으면 90ms, 상한이 없으면 5초가 넘는다.
 	if took := time.Since(began); took < 300*time.Millisecond {
 		t.Errorf("10번 시도에 %v 걸렸다. 간격이 늘지 않는다", took)
 	}
+}
+
+// 이름을 fabric 별로 저장하므로, 어느 fabric 인지 모르면 남의 이름을 쓸 수 있다.
+func TestRunRefusesServerWithoutFabric(t *testing.T) {
+	var connections atomic.Int32
+	connect(t, func(p *peer) {
+		if connections.Add(1) == 1 {
+			p.send(`{"schema_version":15,"sdk_version":"matter-server/1.6.2"}`)
+			if r, ok := p.recv(); ok {
+				p.reply(r, `"result":`+oneNode)
+			}
+		} else {
+			p.startListening(oneNode)
+		}
+		p.drain()
+	})
+}
+
+func TestNewRejectsRelativeSocketPath(t *testing.T) {
+	if _, err := New("unix://run/ws.sock", slog.New(slog.DiscardHandler)); err == nil {
+		t.Error("run 을 호스트로 읽을지 폴더로 읽을지 알 수 없는 주소를 받아들였다")
+	}
+}
+
+func TestRunConnectsOverUnixSocketThatAppearsLater(t *testing.T) {
+	dir, err := os.MkdirTemp("", "") // t.TempDir 은 테스트 이름이 들어가 소켓 경로 한도(103바이트)를 넘을 수 있다
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	path := filepath.Join(dir, "ws.sock")
+	c, j := newClient("unix://"+path), make(journal, 100)
+	start(t, c, j)
+	time.Sleep(50 * time.Millisecond) // 소켓이 없는 동안 몇 번 실패한다
+
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/ws" {
+			http.NotFound(w, r)
+			return
+		}
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.CloseNow()
+		p := &peer{t, conn}
+		p.startListening(oneNode)
+		p.drain()
+	}))
+	srv.Listener.Close()
+	srv.Listener = ln
+	srv.Start()
+	t.Cleanup(srv.Close)
+	j.expect(t, firstContact)
 }
 
 func TestDroppedConnection(t *testing.T) {
@@ -301,14 +370,14 @@ func TestDroppedConnection(t *testing.T) {
 			c, j := newClient(url), make(journal, 100)
 			c.pingInterval, c.pingTimeout = 50*time.Millisecond, 50*time.Millisecond
 			start(t, c, j)
-			j.expect(t, "연결 matter-server/1.6.2 7(true,false)")
+			j.expect(t, firstContact)
 
 			ctx, cancel := context.WithTimeout(t.Context(), patience)
 			defer cancel()
 			if err := c.Invoke(ctx, 7, 1, 6, "On", nil); !errors.Is(err, home.ErrControllerDown) {
 				t.Errorf("Invoke 오류 = %v, want ErrControllerDown", err)
 			}
-			j.expect(t, "끊김", "연결 matter-server/1.6.2 7(true,false)")
+			j.expect(t, "끊김", firstContact)
 		})
 	}
 }
@@ -339,7 +408,7 @@ func TestSlowHandlerDoesNotDelayCommands(t *testing.T) {
 	})
 	c, h := newClient(url), blocked{make(journal, 100), make(chan struct{})}
 	start(t, c, h)
-	h.expect(t, "연결 matter-server/1.6.2 7(true,false)")
+	h.expect(t, firstContact)
 
 	ctx, cancel := context.WithTimeout(t.Context(), patience)
 	defer cancel()

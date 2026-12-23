@@ -107,3 +107,24 @@ func TestShortcutDevicesListsOnlyControllable(t *testing.T) {
 	_, auth := issueToken(t, h, login(t, h))
 	checkResponse(t, do(h, "GET", "/api/shortcuts/devices", "", auth), 200, `{"devices":["거실 조명"]}`)
 }
+
+// 끊긴 것은 컨트롤러인데 기기 탓으로 말하면 사용자가 엉뚱한 곳을 고친다.
+func TestShortcutsBlameControllerWhenItIsDown(t *testing.T) {
+	tests := []struct {
+		name, method, target, body string
+	}{
+		{"아는 기기의 상태", "GET", "/api/shortcuts/state?device=1-1", ""},
+		{"서버를 다시 켠 뒤라 아직 모르는 기기의 상태", "GET", "/api/shortcuts/state?device=9-9", ""},
+		{"서버를 다시 켠 뒤라 아직 모르는 기기의 조작", "POST", "/api/shortcuts/command", `{"device":"9-9","action":"on"}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fake := newFakeHome()
+			fake.down = true
+			h := newHandler(t, fake)
+			_, auth := issueToken(t, h, login(t, h))
+			w := do(h, tt.method, tt.target, tt.body, auth, "Accept: text/plain")
+			checkResponse(t, w, 503, home.ErrControllerDown.Error())
+		})
+	}
+}

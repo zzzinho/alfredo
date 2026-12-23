@@ -1,0 +1,5 @@
+apiVersion: v2
+name: alfredo
+description: Alfredo 와 Matter 컨트롤러를 파드 하나에 올린다. 네임스페이스, 비밀번호 Secret, DNS 는 따로 준비한다
+type: application
+version: 0.1.0

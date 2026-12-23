@@ -1,0 +1,11 @@
+# push 한 이미지를 digest 까지 적는다
+image: oci.wwwlsgh.app/alfredo:0.1.0@sha256:REPLACE_AFTER_PUSH
+
+# 1.6.2. compose.yml 과 같은 버전을 쓴다
+matterImage: ghcr.io/matter-js/matterjs-server@sha256:586a52ccca1f6818f852751c0df6668a5111fc25384bb24478a27b566b994dbb
+
+# 바꾸면 DNS 레코드도 함께 바꾼다
+host: alfredo.wwwlsgh.app
+
+# 기기와 같은 네트워크에 붙은 노드의 인터페이스 이름. 배포할 때 넣는다
+primaryInterface: ""

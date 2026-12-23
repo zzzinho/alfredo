@@ -1,0 +1,17 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: alfredo
+  labels:
+    app.kubernetes.io/name: alfredo
+spec:
+  parentRefs:
+    - name: internal-gateway
+      namespace: istio-system
+      sectionName: https
+  hostnames:
+    - {{ required "host must be set" .Values.host | quote }}
+  rules:
+    - backendRefs:
+        - name: alfredo
+          port: 80

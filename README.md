@@ -63,7 +63,7 @@ ALFREDO_MATTER_URL=unix://$HOME/.alfredo/matter.sock ALFREDO_PASSWORD=원하는�
 - **`--listen-address`를 빼거나 IP 주소로 바꾸지 않는다.** 컨트롤러의 API에는 인증이 없다. TCP로 열면 `127.0.0.1`이어도 그 컴퓨터의 브라우저에서 연 웹 페이지가 도어락을 열 수 있다.
 - `~/.alfredo/matter`를 지우면 모든 기기를 다시 등록해야 한다.
 
-이 명령으로 컨트롤러와 Alfredo가 연결되는 것까지 확인했다. 실제 기기로는 아직 시험하지 않았다. 상시 운영 방법은 [조사 문서](docs/research/04-real-devices-and-deploy.md)에 있다.
+이 방법으로 실제 WiZ 전구를 등록하고 조작하는 것을 확인했다.
 
 ## 테스트
 

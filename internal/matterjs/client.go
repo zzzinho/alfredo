@@ -1,0 +1,159 @@
+// Package matterjs 는 matterjs-server 의 WebSocket API 로 home.Controller 를 구현한다.
+// 프로토콜 실측 기록은 docs/research/02-matterjs-server.md 에 있다.
+package matterjs
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/zzzinho/alfredo/internal/home"
+)
+
+const discoveryTimeoutSeconds = 120
+
+// Client 는 matterjs-server 하나와의 연결이다. Run 이 도는 동안에만 명령을 보낼 수 있다.
+type Client struct {
+	url     string
+	log     *slog.Logger
+	session atomic.Pointer[session] // 노드 목록을 받은 연결. 없으면 nil
+
+	minBackoff, maxBackoff    time.Duration
+	setupTimeout              time.Duration
+	pingInterval, pingTimeout time.Duration
+}
+
+var _ home.Controller = (*Client)(nil)
+
+func New(url string, log *slog.Logger) *Client {
+	return &Client{
+		url:          url,
+		log:          log,
+		minBackoff:   500 * time.Millisecond,
+		maxBackoff:   30 * time.Second,
+		setupTimeout: 30 * time.Second,
+		pingInterval: 15 * time.Second,
+		pingTimeout:  10 * time.Second,
+	}
+}
+
+// Run 은 ctx 가 끝날 때까지 돌아오지 않는다. h 는 모두 이 goroutine 에서 부른다.
+func (c *Client) Run(ctx context.Context, h home.Handler) error {
+	delay := c.minBackoff
+	for {
+		connected, err := c.serve(ctx, h)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if connected {
+			delay = c.minBackoff
+		}
+		c.log.Warn("Matter 컨트롤러에 연결되어 있지 않다", "error", err, "retry_in", delay)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(delay):
+		}
+		delay = min(delay*2, c.maxBackoff)
+	}
+}
+
+func (c *Client) Invoke(ctx context.Context, node uint64, endpoint uint16, cluster uint32, command string, payload any) error {
+	if payload == nil {
+		payload = struct{}{}
+	}
+	_, err := c.call(ctx, "device_command", map[string]any{
+		"node_id":      node,
+		"endpoint_id":  endpoint,
+		"cluster_id":   cluster,
+		"command_name": command,
+		"payload":      payload,
+	})
+	return err
+}
+
+func (c *Client) Write(ctx context.Context, node uint64, endpoint uint16, cluster, attribute uint32, value any) error {
+	path := fmt.Sprintf("%d/%d/%d", endpoint, cluster, attribute)
+	result, err := c.call(ctx, "write_attribute", map[string]any{
+		"node_id":        node,
+		"attribute_path": path,
+		"value":          value,
+	})
+	if err != nil {
+		return err
+	}
+	// 기기가 쓰기를 거부해도 서버는 성공으로 응답하고 이유를 Status 에 담는다.
+	var writes []struct{ Status *int }
+	if err := json.Unmarshal(result, &writes); err != nil {
+		return fmt.Errorf("write_attribute 결과 해석: %w", err)
+	}
+	if len(writes) == 0 {
+		return errors.New("write_attribute 결과가 비어 있다")
+	}
+	for _, w := range writes {
+		if w.Status == nil {
+			return errors.New("write_attribute 결과에 Status 가 없다")
+		}
+		if *w.Status != 0 {
+			return fmt.Errorf("%w: %s 쓰기 (Matter 상태 %d)", home.ErrRejected, path, *w.Status)
+		}
+	}
+	return nil
+}
+
+func (c *Client) Commission(ctx context.Context, code string) (home.Node, error) {
+	result, err := c.call(ctx, "commission_with_code", map[string]any{
+		"code":                code,
+		"network_only":        true,
+		"discovery_timeout_s": discoveryTimeoutSeconds,
+	})
+	var failure *serverError
+	if errors.As(err, &failure) {
+		return home.Node{}, &home.CommissionError{
+			Reason: failure.commissionReason(),
+			Detail: redactCode(failure.Error(), code),
+		}
+	}
+	if err != nil {
+		return home.Node{}, err
+	}
+	var node home.Node
+	if err := json.Unmarshal(result, &node); err != nil {
+		return home.Node{}, fmt.Errorf("commission_with_code 결과 해석: %w", err)
+	}
+	return node, nil
+}
+
+func (c *Client) Remove(ctx context.Context, node uint64) error {
+	_, err := c.call(ctx, "remove_node", map[string]any{"node_id": node})
+	return err
+}
+
+func (c *Client) call(ctx context.Context, command string, args any) (json.RawMessage, error) {
+	s := c.session.Load()
+	if s == nil {
+		return nil, home.ErrControllerDown
+	}
+	return s.call(ctx, command, args)
+}
+
+// redactCode 는 서버가 오류 설명에 되돌려준 페어링 코드를 지운다.
+// 서버가 구분 기호나 "MT:" 를 떼고 적을 수 있어 그 형태도 지운다.
+func redactCode(detail, code string) string {
+	code = strings.TrimSpace(code)
+	for _, form := range []string{
+		code,
+		strings.NewReplacer("-", "", " ", "").Replace(code),
+		strings.TrimPrefix(code, "MT:"),
+	} {
+		if form != "" {
+			detail = strings.ReplaceAll(detail, form, "<코드>")
+		}
+	}
+	return detail
+}

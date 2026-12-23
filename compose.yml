@@ -1,0 +1,110 @@
+# 개발 환경: matterjs-server 하나와 가상 Matter 기기 다섯. 실제 기기에는 쓰지 않는다.
+# Docker 브리지 네트워크라 집 안의 기기가 보이지 않고, 시험용 인증서도 받아들인다.
+#
+#   docker compose up -d
+#   docker compose down -v   # 등록 정보까지 모두 사라진다. -v 가 없으면 이미지가 만드는 빈 볼륨이 쌓인다
+#
+# 컨트롤러: ws://127.0.0.1:5580/ws (대시보드 http://127.0.0.1:5580/)
+#
+# 페어링 코드
+#   색 조명       34970112332
+#   도어락        24970112330
+#   온도조절기    14970112338
+#   센서          04970112335   (접촉, 온도, 습도)
+#   플러그        01693312333
+#
+# 물리 조작 흉내 (온도는 0.01도, 습도는 0.01% 단위. 접촉은 true 가 닫힘)
+#   curl -X POST 127.0.0.1:5581/contact/booleanState/stateValue -d false
+#   curl -X POST 127.0.0.1:5581/temp/temperatureMeasurement/measuredValue -d 2380
+#   curl -X POST 127.0.0.1:5581/hum/relativeHumidityMeasurement/measuredValue -d 5200
+#   curl -X POST 127.0.0.1:5582/plug/onOff/onOff -d true
+#
+# 기기 전원을 끄는 시험은 sensor 나 plug 로 한다. light 를 끄면 lock 과 thermostat 의 네트워크도 끊긴다.
+name: alfredo-dev
+
+# CHIP 앱은 첫 인터페이스의 MAC 으로 mDNS 호스트명을 만드는데, Docker Desktop 컨테이너는 그 MAC 이
+# 모두 0 이다. 컨테이너마다 IP 가 다르면 같은 호스트명에 주소가 섞여 등록이 실패한다. 그래서 CHIP 앱은
+# light 의 네트워크를 함께 쓰고 포트를 나눈다.
+x-chip: &chip
+  image: connectedhomeip/chip-cert-bins@sha256:556625367e9b3554cc8c75fd0e2f52a517d87f96c9f336510149e8b6677cd66a # ad9cf715421d
+
+# matter.js 는 서버 이미지에 이미 들어 있어 센서와 플러그도 그 이미지로 만든다.
+x-virtual: &virtual
+  image: &matterjs ghcr.io/matter-js/matterjs-server@sha256:586a52ccca1f6818f852751c0df6668a5111fc25384bb24478a27b566b994dbb # 1.6.2
+  entrypoint: ["node", "/app/virtual.mjs"]
+  healthcheck: { disable: true }
+  configs: [{ source: virtual, target: /app/virtual.mjs }]
+
+services:
+  matter:
+    image: *matterjs
+    # --enable-test-net-dcl 은 시험용 인증서를 허용한다. 개발 전용이며 실제 배포에서는 뺀다.
+    # 저장소를 볼륨에 두지 않는다. 등록 정보는 서버와 기기가 나눠 가져서, 한쪽만 남으면 다시 등록할 수 없다.
+    command: ["--storage-path", "/tmp/matter", "--port", "5580", "--enable-test-net-dcl"]
+    ports: ["127.0.0.1:5580:5580"]
+  light:
+    <<: *chip
+    command: /root/chip-lighting-app --discriminator 3840 --passcode 20202021 --KVS /tmp/kvs
+  lock:
+    <<: *chip
+    network_mode: "service:light"
+    command: /root/chip-lock-app --secured-device-port 5541 --discriminator 3000 --passcode 20202021 --KVS /tmp/kvs
+  thermostat:
+    <<: *chip
+    network_mode: "service:light"
+    command: /root/thermostat-app --secured-device-port 5542 --discriminator 2000 --passcode 20202021 --KVS /tmp/kvs
+  sensor:
+    <<: *virtual
+    environment: { KIND: sensor, DISCRIMINATOR: "1000", MATTER_STORAGE_PATH: /tmp/matter }
+    ports: ["127.0.0.1:5581:8080"]
+  plug:
+    <<: *virtual
+    environment: { KIND: plug, DISCRIMINATOR: "500", MATTER_STORAGE_PATH: /tmp/matter }
+    ports: ["127.0.0.1:5582:8080"]
+
+configs:
+  virtual:
+    content: |
+      import http from "node:http";
+      import { ServerNode, Endpoint, VendorId } from "@matter/main";
+      import { OnOffPlugInUnitDevice } from "@matter/main/devices/on-off-plug-in-unit";
+      import { ContactSensorDevice } from "@matter/main/devices/contact-sensor";
+      import { TemperatureSensorDevice } from "@matter/main/devices/temperature-sensor";
+      import { HumiditySensorDevice } from "@matter/main/devices/humidity-sensor";
+
+      const { KIND: kind, DISCRIMINATOR } = process.env;
+      const name = "Virtual " + kind;
+      const node = await ServerNode.create({
+        id: kind,
+        network: { port: 5540 },
+        commissioning: { passcode: 20202021, discriminator: Number(DISCRIMINATOR) },
+        productDescription: { name, deviceType: kind === "plug" ? 0x010a : 0x0015 },
+        basicInformation: { vendorName: "Alfredo Dev", vendorId: VendorId(0xfff1), productName: name, productLabel: name, productId: 0x8000, nodeLabel: "", serialNumber: "dev-" + kind, uniqueId: "dev-" + kind },
+      });
+      const endpoints = {};
+      const add = (id, type, state) => (endpoints[id] = new Endpoint(type, { id, ...state }));
+      if (kind === "plug") add("plug", OnOffPlugInUnitDevice, {});
+      else {
+        add("contact", ContactSensorDevice, { booleanState: { stateValue: true } });
+        add("temp", TemperatureSensorDevice, { temperatureMeasurement: { measuredValue: 2150, minMeasuredValue: -1000, maxMeasuredValue: 5000 } });
+        add("hum", HumiditySensorDevice, { relativeHumidityMeasurement: { measuredValue: 4500, minMeasuredValue: 0, maxMeasuredValue: 10000 } });
+      }
+      for (const e of Object.values(endpoints)) await node.add(e);
+      await node.start();
+      // POST /<endpoint>/<cluster>/<attribute>, 본문은 JSON 값
+      http.createServer(async (req, res) => {
+        let body = "";
+        for await (const chunk of req) body += chunk;
+        const [, endpoint, cluster, attribute] = req.url.split("/");
+        try {
+          await endpoints[endpoint].set({ [cluster]: { [attribute]: JSON.parse(body) } });
+          res.end("ok\n");
+        } catch (e) {
+          res.statusCode = 400;
+          res.end(String(e) + "\n");
+        }
+      }).listen(8080);
+
+networks:
+  default:
+    enable_ipv6: true

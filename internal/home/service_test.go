@@ -36,7 +36,7 @@ func TestSubscriberEvents(t *testing.T) {
 		{"꺼진 기기를 알린다", func(_ *home.Service, h home.Handler) { h.NodeChanged(offline) }, []string{"2-1 P 2 오프라인"}},
 		{"새 노드를 알린다", func(_ *home.Service, h home.Handler) { h.NodeChanged(plugNamed(3, "Q")) }, []string{"3-1 Q 켜짐"}},
 		{"삭제를 알린다", func(_ *home.Service, h home.Handler) { h.NodeRemoved(1) }, []string{"1-1 삭제"}},
-		{"바뀐 이름을 알린다", func(s *home.Service, _ home.Handler) { s.Rename("1-1", "거실") }, []string{"1-1 거실 켜짐"}},
+		{"바뀐 이름을 알린다", func(s *home.Service, _ home.Handler) { s.Rename(t.Context(), "1-1", "거실") }, []string{"1-1 거실 켜짐"}},
 		{"끊기면 모두 오프라인이 된다", func(_ *home.Service, h home.Handler) { h.Disconnected(errors.New("EOF")) },
 			[]string{"컨트롤러 끊김", "1-1 P 오프라인", "2-1 P 2 오프라인"}},
 		{"다시 붙으면 새 목록으로 맞춘다", func(_ *home.Service, h home.Handler) {
@@ -238,7 +238,7 @@ func TestCallersCannotChangeState(t *testing.T) {
 	snap := s.Snapshot()
 	scribble(reflect.ValueOf(&snap).Elem())
 	for _, id := range []string{"1-1", "3-1", "4-2", "4-3"} {
-		d, err := s.Find(id)
+		d, err := s.Find(t.Context(), id)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -45,7 +45,7 @@ func (s *server) renameDevice(w http.ResponseWriter, r *http.Request) error {
 	if err := readJSON(w, r, &body); err != nil {
 		return err
 	}
-	d, err := s.home.Rename(home.DeviceID(r.PathValue("id")), body.Name)
+	d, err := s.home.Rename(r.Context(), home.DeviceID(r.PathValue("id")), body.Name)
 	if err != nil {
 		return err
 	}

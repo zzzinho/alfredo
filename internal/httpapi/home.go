@@ -14,9 +14,9 @@ type Home interface {
 	// 받는 쪽이 너무 느리면 채널을 닫는다. 그러면 다시 구독해서 처음부터 받는다.
 	Subscribe() (snap home.Snapshot, events <-chan home.Event, cancel func())
 	// Find 는 이름이나 기기 ID 로 찾는다.
-	Find(nameOrID string) (home.Device, error)
+	Find(ctx context.Context, nameOrID string) (home.Device, error)
 	Execute(ctx context.Context, id home.DeviceID, cmd home.Command) error
-	Rename(id home.DeviceID, name string) (home.Device, error)
+	Rename(ctx context.Context, id home.DeviceID, name string) (home.Device, error)
 	RemoveNode(ctx context.Context, node uint64) error
 	// Commission 은 등록할 수 있는지 확인하고 작업을 시작한다. 최대 16초 걸린다.
 	Commission(code string) (home.Commission, error)

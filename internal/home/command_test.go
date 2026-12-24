@@ -58,7 +58,7 @@ func TestBrightnessSurvivesRoundTrip(t *testing.T) {
 		var payload struct{ Level int }
 		mustUnmarshal(t, ctrl.sent[0].Payload, &payload)
 		ctrl.handler.AttributeChanged(light, "1/8/0", []byte(toJSON(t, payload.Level)))
-		if d, _ := s.Find("1-1"); *d.State.Brightness != percent {
+		if d, _ := s.Find(t.Context(), "1-1"); *d.State.Brightness != percent {
 			t.Fatalf("%d%% 로 바꾸니 %d%% 로 보인다", percent, *d.State.Brightness)
 		}
 	}

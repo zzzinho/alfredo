@@ -86,7 +86,7 @@ func (s *Service) Subscribe() (Snapshot, <-chan Event, func()) {
 	return s.snapshot(), ch, cancel
 }
 
-func (s *Service) Find(nameOrID string) (Device, error) {
+func (s *Service) Find(_ context.Context, nameOrID string) (Device, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	key := NameKey(nameOrID)
@@ -98,7 +98,7 @@ func (s *Service) Find(nameOrID string) (Device, error) {
 	return Device{}, ErrNotFound
 }
 
-func (s *Service) Rename(id DeviceID, name string) (Device, error) {
+func (s *Service) Rename(_ context.Context, id DeviceID, name string) (Device, error) {
 	name = cleanName(name)
 	if name == "" {
 		return Device{}, fmt.Errorf("%w. 이름을 입력해 주세요", ErrInvalid)

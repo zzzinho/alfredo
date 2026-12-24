@@ -36,7 +36,7 @@ func TestDevicesFromRealNodes(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			d, err := s.Find(string(tt.id))
+			d, err := s.Find(t.Context(), string(tt.id))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -51,7 +51,7 @@ func TestDevicesFromRealNodes(t *testing.T) {
 			}
 		})
 	}
-	if d, _ := s.Find("5-1"); d.Vendor != "R2 Test" || d.Product != "R2 plug" {
+	if d, _ := s.Find(t.Context(), "5-1"); d.Vendor != "R2 Test" || d.Product != "R2 plug" {
 		t.Errorf("vendor=%q product=%q", d.Vendor, d.Product)
 	}
 }
@@ -77,7 +77,7 @@ func TestStateFromAttributes(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			s, _ := connected(t, node(7, tt.attrs))
-			d, err := s.Find("7-1")
+			d, err := s.Find(t.Context(), "7-1")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -106,7 +106,7 @@ func TestCapabilitiesComeFromClusters(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			s, _ := connected(t, node(7, tt.attrs))
-			d, err := s.Find("7-1")
+			d, err := s.Find(t.Context(), "7-1")
 			if err != nil {
 				t.Fatal(err)
 			}

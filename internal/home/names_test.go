@@ -60,7 +60,7 @@ func TestRename(t *testing.T) {
 			nodes := []home.Node{plugNamed(1, "P"), plugNamed(2, "P")}
 			s, ctrl := newService(t, path)
 			ctrl.handler.Connected(testInfo, nodes)
-			d, err := s.Rename("2-1", tt.input)
+			d, err := s.Rename(t.Context(), "2-1", tt.input)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -99,7 +99,7 @@ func TestRenameRefuses(t *testing.T) {
 	s, _ := connected(t, plugNamed(1, "Caf\u00e9 Lamp"), plugNamed(2, "P"))
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if _, err := s.Rename(tt.id, tt.input); !errors.Is(err, tt.want) {
+			if _, err := s.Rename(t.Context(), tt.id, tt.input); !errors.Is(err, tt.want) {
 				t.Errorf("err=%v, want %v", err, tt.want)
 			}
 			if got := names(s)["2-1"]; got != "P" {
@@ -119,7 +119,7 @@ func TestRenameKeepsOldNameWhenSaveFails(t *testing.T) {
 	if err := os.WriteFile(dir, nil, 0o600); err != nil { // 폴더 자리에 파일이 있다
 		t.Fatal(err)
 	}
-	if _, err := s.Rename("1-1", "거실"); err == nil {
+	if _, err := s.Rename(t.Context(), "1-1", "거실"); err == nil {
 		t.Error("저장에 실패했는데 오류가 없다")
 	}
 	if got := names(s)["1-1"]; got != "P" {
@@ -148,7 +148,7 @@ func TestNewServiceRejectsUnreadableLabels(t *testing.T) {
 func TestNameStaysWithItsDevice(t *testing.T) {
 	first, second := plugNamed(1, "P"), plugNamed(2, "P")
 	rename := func(s *home.Service, id home.DeviceID, name string) {
-		if _, err := s.Rename(id, name); err != nil {
+		if _, err := s.Rename(t.Context(), id, name); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -202,7 +202,7 @@ func TestNamesBelongToFabric(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "labels.json")
 	s, ctrl := newService(t, path)
 	ctrl.handler.Connected(before, []home.Node{plugNamed(1, "전구")})
-	if _, err := s.Rename("1-1", "거실 조명"); err != nil {
+	if _, err := s.Rename(t.Context(), "1-1", "거실 조명"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -213,7 +213,7 @@ func TestNamesBelongToFabric(t *testing.T) {
 			h = ctrlAgain.handler
 		}
 		h.Connected(after, []home.Node{plugNamed(1, "플러그")})
-		if d, err := svc.Find("거실 조명"); !errors.Is(err, home.ErrNotFound) {
+		if d, err := svc.Find(t.Context(), "거실 조명"); !errors.Is(err, home.ErrNotFound) {
 			t.Errorf("%s: 예전 이름이 새 fabric 의 %s %q 을 가리킨다", when, d.ID, d.Product)
 		}
 		h.Connected(before, []home.Node{plugNamed(1, "전구")})
@@ -279,7 +279,7 @@ func TestSavedNameLifetime(t *testing.T) {
 			s, ctrl := newService(t, path)
 			ctrl.handler.Connected(testInfo, nodes)
 			for id, name := range (nameMap{"1-1": "거실", "12-1": "부엌"}) {
-				if _, err := s.Rename(id, name); err != nil {
+				if _, err := s.Rename(t.Context(), id, name); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -300,11 +300,11 @@ func TestSavedNameLifetime(t *testing.T) {
 func TestNameStaysUniqueWhenAbsentDeviceReturns(t *testing.T) {
 	a, b := plugNamed(1, "A"), plugNamed(2, "B")
 	s, ctrl := connected(t, a, b)
-	if _, err := s.Rename("1-1", "거실"); err != nil {
+	if _, err := s.Rename(t.Context(), "1-1", "거실"); err != nil {
 		t.Fatal(err)
 	}
 	ctrl.handler.Connected(testInfo, []home.Node{b})
-	if _, err := s.Rename("2-1", "거실"); err != nil {
+	if _, err := s.Rename(t.Context(), "2-1", "거실"); err != nil {
 		t.Fatal(err)
 	}
 	ctrl.handler.Connected(testInfo, []home.Node{a, b})
@@ -329,7 +329,7 @@ func TestFind(t *testing.T) {
 	s, _ := connected(t, append(fixtureNodes(t), plugNamed(6, "거실"))...)
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			d, err := s.Find(tt.input)
+			d, err := s.Find(t.Context(), tt.input)
 			if d.ID != tt.want || !errors.Is(err, tt.err) {
 				t.Errorf("got %q %v", d.ID, err)
 			}

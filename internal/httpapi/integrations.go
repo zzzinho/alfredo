@@ -56,7 +56,7 @@ func (s *server) integrationCommand(w http.ResponseWriter, r *http.Request) (err
 	if !s.tokens.has(requestTokenInfo(r).ID) {
 		return errBadToken
 	}
-	d, err = s.findForIntegration(body.Device)
+	d, err = s.findForIntegration(r.Context(), body.Device)
 	if err != nil {
 		return err
 	}
@@ -70,7 +70,7 @@ func (s *server) integrationCommand(w http.ResponseWriter, r *http.Request) (err
 }
 
 func (s *server) integrationState(w http.ResponseWriter, r *http.Request) error {
-	d, err := s.findForIntegration(r.URL.Query().Get("device"))
+	d, err := s.findForIntegration(r.Context(), r.URL.Query().Get("device"))
 	if err != nil {
 		return err
 	}
@@ -79,11 +79,11 @@ func (s *server) integrationState(w http.ResponseWriter, r *http.Request) error 
 }
 
 // findForIntegration 은 컨트롤러가 끊긴 것을 기기가 없거나 꺼진 것으로 말하지 않게 한다.
-func (s *server) findForIntegration(nameOrID string) (home.Device, error) {
+func (s *server) findForIntegration(ctx context.Context, nameOrID string) (home.Device, error) {
 	if !s.home.Snapshot().Controller.Connected {
 		return home.Device{}, home.ErrControllerDown
 	}
-	return s.home.Find(nameOrID)
+	return s.home.Find(ctx, nameOrID)
 }
 
 // looseNumber 는 숫자와 숫자 문자열을 받는다. 입력 칸이 있는 도구는 비워 둔 칸을 빈 문자열로 보낸다.

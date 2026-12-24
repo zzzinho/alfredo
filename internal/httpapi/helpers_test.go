@@ -62,7 +62,7 @@ func (f *fakeHome) Subscribe() (home.Snapshot, <-chan home.Event, func()) {
 	return f.Snapshot(), f.events, func() { close(f.canceled) }
 }
 
-func (f *fakeHome) Find(nameOrID string) (home.Device, error) {
+func (f *fakeHome) Find(_ context.Context, nameOrID string) (home.Device, error) {
 	for _, d := range f.devices {
 		if d.Name == nameOrID || string(d.ID) == nameOrID {
 			return d, nil
@@ -83,8 +83,8 @@ func (f *fakeHome) Execute(ctx context.Context, id home.DeviceID, cmd home.Comma
 	return nil
 }
 
-func (f *fakeHome) Rename(id home.DeviceID, name string) (home.Device, error) {
-	d, err := f.Find(string(id))
+func (f *fakeHome) Rename(ctx context.Context, id home.DeviceID, name string) (home.Device, error) {
+	d, err := f.Find(ctx, string(id))
 	d.Name = name
 	return d, err
 }

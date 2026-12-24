@@ -94,7 +94,7 @@ func TestCommissionSucceeds(t *testing.T) {
 				if done.ID != c.ID || done.Status != home.CommissionSucceeded || !slices.Equal(done.DeviceIDs, want) || len(snap.Devices) != 3 {
 					t.Errorf("끝난 작업 %+v, 기기 %d개", done, len(snap.Devices))
 				}
-				if d, _ := s.Find("4-2"); d.State.Temperature == nil || *d.State.Temperature != tt.temp {
+				if d, _ := s.Find(t.Context(), "4-2"); d.State.Temperature == nil || *d.State.Temperature != tt.temp {
 					t.Errorf("온도 %s, want %v", toJSON(t, d.State), tt.temp)
 				}
 				got := drain(events)
@@ -289,7 +289,7 @@ func TestCommissionRefusesRegisteredDevice(t *testing.T) {
 						t.Fatal(err)
 					}
 					synctest.Wait()
-					if _, err := s.Rename("5-1", "거실"); err != nil {
+					if _, err := s.Rename(t.Context(), "5-1", "거실"); err != nil {
 						t.Fatal(err)
 					}
 					if restart {

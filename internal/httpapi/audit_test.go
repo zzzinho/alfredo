@@ -213,7 +213,7 @@ func TestAuditLogCountsConcurrentRequests(t *testing.T) {
 		for range workers {
 			wg.Go(func() {
 				for range each {
-					time.Sleep(2 * workers * requestEvery) // 요청 제한에 걸리지 않게 쉰다
+					time.Sleep(2 * workers * RequestEvery) // 요청 제한에 걸리지 않게 쉰다
 					do(h, "GET", "/api/integrations/devices", "", "Authorization: Bearer guess")
 					do(h, "GET", "/api/integrations/devices", "", auth)
 					do(h, "POST", "/api/integrations/command", `{"device":"1-1","action":"on"}`, auth)

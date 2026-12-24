@@ -14,7 +14,7 @@ import (
 
 const (
 	sessionCookie = "alfredo_session"
-	sessionTTL    = 30 * 24 * time.Hour
+	SessionTTL    = 30 * 24 * time.Hour
 
 	freeLoginFailures = 5
 	loginDelay        = 5 * time.Second
@@ -46,7 +46,7 @@ func newSessionStore() *sessionStore {
 func (s *sessionStore) create() (id string) {
 	id = newSecret()
 	key := sha256.Sum256([]byte(id))
-	ctx, cancel := context.WithTimeout(context.Background(), sessionTTL)
+	ctx, cancel := context.WithTimeout(context.Background(), SessionTTL)
 	s.mu.Lock()
 	s.byID[key] = session{ctx, cancel}
 	s.mu.Unlock()
@@ -146,7 +146,7 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) error {
 		return &apiError{http.StatusUnauthorized, "비밀번호가 올바르지 않습니다"}
 	}
 	logEvent(r, "웹 로그인 성공")
-	s.setSessionCookie(w, s.sessions.create(), int(sessionTTL/time.Second))
+	s.setSessionCookie(w, s.sessions.create(), int(SessionTTL/time.Second))
 	return writeOK(w)
 }
 

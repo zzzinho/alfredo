@@ -41,8 +41,8 @@ func cleanName(name string) string {
 	return norm.NFC.String(strings.TrimSpace(name))
 }
 
-// nameKey 가 같으면 같은 이름이다.
-func nameKey(name string) string {
+// NameKey 가 같으면 같은 이름이다.
+func NameKey(name string) string {
 	return norm.NFC.String(strings.ToLower(strings.Join(strings.Fields(cleanName(name)), "")))
 }
 
@@ -57,7 +57,7 @@ func defaultName(n Node, kind Kind, shared bool) string {
 		if name == "" {
 			continue
 		}
-		if deviceIDShape.MatchString(nameKey(name)) {
+		if deviceIDShape.MatchString(NameKey(name)) {
 			return kindNames[kind] + " " + name
 		}
 		if shared {
@@ -71,7 +71,7 @@ func defaultName(n Node, kind Kind, shared bool) string {
 // unusedName 은 base 가 쓰이고 있으면 번호를 붙인다.
 func unusedName(base string, used map[string]bool) string {
 	name := base
-	for i := 2; used[nameKey(name)]; i++ {
+	for i := 2; used[NameKey(name)]; i++ {
 		name = fmt.Sprintf("%s %d", base, i)
 	}
 	return name

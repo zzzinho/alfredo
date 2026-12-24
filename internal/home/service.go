@@ -89,9 +89,9 @@ func (s *Service) Subscribe() (Snapshot, <-chan Event, func()) {
 func (s *Service) Find(nameOrID string) (Device, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	key := nameKey(nameOrID)
+	key := NameKey(nameOrID)
 	for _, d := range s.devices {
-		if key == string(d.ID) || key == nameKey(d.Name) {
+		if key == string(d.ID) || key == NameKey(d.Name) {
 			return d.clone(), nil
 		}
 	}
@@ -109,18 +109,18 @@ func (s *Service) Rename(id DeviceID, name string) (Device, error) {
 	if i < 0 {
 		return Device{}, ErrNotFound
 	}
-	key := nameKey(name)
+	key := NameKey(name)
 	if deviceIDShape.MatchString(key) {
 		return Device{}, ErrNameTaken
 	}
 	for _, d := range s.devices {
-		if d.ID != id && key == nameKey(d.Name) {
+		if d.ID != id && key == NameKey(d.Name) {
 			return Device{}, ErrNameTaken
 		}
 	}
 	own := maps.Clone(s.names[s.fabric])
 	// 지금 보이지 않는 기기가 쓰던 이름이면 넘겨받는다. 그 기기는 돌아올 때 새 이름을 받는다.
-	maps.DeleteFunc(own, func(_ DeviceID, other string) bool { return key == nameKey(other) })
+	maps.DeleteFunc(own, func(_ DeviceID, other string) bool { return key == NameKey(other) })
 	own[id] = name
 	names := maps.Clone(s.names)
 	names[s.fabric] = own
@@ -204,7 +204,7 @@ func buildDevices(nodes map[uint64]Node, names map[DeviceID]string, connected bo
 	added = map[DeviceID]string{}
 	used := map[string]bool{}
 	for _, name := range names {
-		used[nameKey(name)] = true
+		used[NameKey(name)] = true
 	}
 	for _, n := range slices.SortedFunc(maps.Values(nodes), func(a, b Node) int { return cmp.Compare(a.ID, b.ID) }) {
 		endpoints := deviceEndpoints(n)
@@ -213,7 +213,7 @@ func buildDevices(nodes map[uint64]Node, names map[DeviceID]string, connected bo
 			d.Name = names[d.ID]
 			if d.Name == "" {
 				d.Name = unusedName(defaultName(n, d.Kind, len(endpoints) > 1), used)
-				used[nameKey(d.Name)] = true
+				used[NameKey(d.Name)] = true
 				if e.described() {
 					added[d.ID] = d.Name
 				}

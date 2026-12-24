@@ -23,8 +23,8 @@ const (
 	lastUsedEvery = time.Minute
 
 	// 토큰마다 한꺼번에 60번까지 받고, 1초에 1번씩 회복한다.
-	requestBurst = 60
-	requestEvery = time.Second
+	RequestBurst = 60
+	RequestEvery = time.Second
 
 	// Authorization 과 달리 게이트웨이가 같은 주소의 다른 서비스를 건드리지 않고 검사할 수 있다.
 	tokenHeader = "X-Alfredo-Token"
@@ -50,8 +50,8 @@ func (t *storedToken) take(now time.Time) (wait time.Duration) {
 	if next.Before(now) {
 		next = now
 	}
-	next = next.Add(requestEvery)
-	if wait := next.Sub(now) - requestBurst*requestEvery; wait > 0 {
+	next = next.Add(RequestEvery)
+	if wait := next.Sub(now) - RequestBurst*RequestEvery; wait > 0 {
 		return wait
 	}
 	t.restedAt = next

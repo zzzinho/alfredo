@@ -149,12 +149,13 @@ func (s *session) read(listening func()) error {
 			if err := json.Unmarshal(m.Result, &nodes); err != nil {
 				return fmt.Errorf("노드 목록 해석: %w", err)
 			}
+			// Connected 를 받은 쪽이 바로 명령을 보낼 수 있어야 한다.
+			listening()
 			s.push(func(h home.Handler) {
 				h.Connected(home.ControllerInfo{Version: info.SDKVersion, FabricID: info.FabricID}, nodes)
 			})
 			s.push(early...)
 			ready = true
-			listening()
 
 		default:
 			s.resolve(m)

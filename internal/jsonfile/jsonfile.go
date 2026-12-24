@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 )
@@ -26,6 +27,7 @@ func Load(path string, v any) error {
 }
 
 // Save 는 같은 폴더의 임시 파일에 쓴 뒤 이름을 바꾼다. 쓰다가 죽거나 전원이 꺼져도 이전 내용이 남는다.
+// 오류를 돌려주면 파일은 바뀌지 않았다.
 func Save(path string, v any) error {
 	b, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
@@ -50,5 +52,22 @@ func Save(path string, v any) error {
 	if err := f.Close(); err != nil {
 		return err
 	}
-	return os.Rename(f.Name(), path)
+	if err := os.Rename(f.Name(), path); err != nil {
+		return err
+	}
+	// 이름은 이미 바뀌었다. 여기서 실패를 돌려주면 호출자가 지운 토큰을 메모리에 남겨 계속 받아 준다.
+	if err := syncDir(filepath.Dir(path)); err != nil {
+		slog.Error("저장한 파일을 디스크에 확정하지 못했습니다. 지금 전원이 꺼지면 이전 내용으로 돌아갈 수 있습니다", "path", path, "err", err)
+	}
+	return nil
+}
+
+// syncDir 가 없으면 전원이 꺼질 때 이름을 바꾼 것이 사라질 수 있다.
+func syncDir(path string) error {
+	d, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	return d.Sync()
 }

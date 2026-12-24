@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"io"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -75,6 +76,57 @@ func TestLimitedCommandsReachNeitherDeviceNorCommandLog(t *testing.T) {
 			"WARN 외부 도구 요청 제한 token=iPhone token_id="+id+" "+attrs,
 			"WARN 외부 도구 요청 제한 repeated=999 within=1m0s token=iPhone token_id="+id+" "+attrs)
 	})
+}
+
+type readerFunc func([]byte) (int, error)
+
+func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
+
+func TestTokenDeletedWhileBodyArrives(t *testing.T) {
+	const line = `INFO 외부 도구 조작 token=iPhone token_id={id} device="거실 조명" device_id=`
+	tests := []struct {
+		name      string
+		deleteOwn bool // 아니면 다른 토큰을 지운다
+		status    int
+		body      string
+		executed  int
+		log       string
+	}{
+		{"다른 토큰을 지우면 그대로 실행한다", false, 200, `{"ok":true,"message":"거실 조명 켰습니다"}`, 1,
+			line + `1-1 action=on status=200 peer=192.0.2.1`},
+		{"그 토큰을 지우면 틀린 토큰과 똑같이 거부하고 조작 로그 한 줄만 남긴다", true, 401, `{"ok":false,"message":"토큰이 올바르지 않습니다. 웹 UI에서 새 토큰을 만들어 주세요"}`, 0,
+			line + `"" action=on status=401 peer=192.0.2.1`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			logs := captureLogs(t)
+			fake := newFakeHome()
+			h := newHandler(t, fake)
+			cookie := login(t, h)
+			id, auth := issueToken(t, h, cookie)
+			deleted, _ := issueToken(t, h, cookie)
+			if tt.deleteOwn {
+				deleted = id
+			}
+			deleteToken := readerFunc(func([]byte) (int, error) {
+				if w := do(h, "DELETE", "/api/tokens/"+deleted, "", cookie); w.Code != 200 {
+					t.Errorf("토큰 지우기 = %d %s", w.Code, w.Body)
+				}
+				logs.Reset()
+				return 0, io.EOF
+			})
+			r := httptest.NewRequest("POST", "/api/integrations/command",
+				io.MultiReader(strings.NewReader(`{"device":`), deleteToken, strings.NewReader(`"거실 조명","action":"on"}`)))
+			r.Header.Set("Authorization", strings.TrimPrefix(auth, "Authorization: "))
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			checkResponse(t, w, tt.status, tt.body)
+			if len(fake.executed) != tt.executed {
+				t.Errorf("기기가 받은 명령 = %q, 원하는 값 = %d개", fake.executed, tt.executed)
+			}
+			checkLogs(t, logs, strings.ReplaceAll(tt.log, "{id}", id))
+		})
+	}
 }
 
 func TestTokenHeaders(t *testing.T) {

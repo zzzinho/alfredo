@@ -52,6 +52,10 @@ func (s *server) integrationCommand(w http.ResponseWriter, r *http.Request) (err
 	if a, ok := koreanActions[action]; ok {
 		cmd.Action = a
 	}
+	// 본문을 천천히 보내는 사이에 토큰이 지워졌을 수 있다.
+	if !s.tokens.has(requestTokenInfo(r).ID) {
+		return errBadToken
+	}
 	d, err = s.findForIntegration(body.Device)
 	if err != nil {
 		return err

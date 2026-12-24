@@ -22,6 +22,7 @@ func (e *apiError) Error() string { return e.message }
 
 var (
 	errNotLoggedIn      = &apiError{http.StatusUnauthorized, "로그인이 필요합니다"}
+	errBadToken         = &apiError{http.StatusUnauthorized, "토큰이 올바르지 않습니다. 웹 UI에서 새 토큰을 만들어 주세요"}
 	errMethodNotAllowed = &apiError{http.StatusMethodNotAllowed, "이 경로에서 받지 않는 메서드입니다"}
 )
 

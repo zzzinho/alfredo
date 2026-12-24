@@ -119,6 +119,12 @@ func (s *tokenStore) authenticate(raw string) (t tokenInfo, wait time.Duration, 
 	return s.tokens[i].tokenInfo, 0, true
 }
 
+func (s *tokenStore) has(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.ContainsFunc(s.tokens, func(t storedToken) bool { return t.ID == id })
+}
+
 // requestToken 은 tokenHeader 가 있으면 Authorization 을 보지 않는다. 게이트웨이가 검사한 값과 앱이 믿는 값이 같아야 한다.
 func requestToken(r *http.Request) string {
 	if values := r.Header.Values(tokenHeader); len(values) > 0 {

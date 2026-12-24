@@ -153,7 +153,7 @@ func (s *server) authorize(w http.ResponseWriter, a access, r *http.Request) (*h
 				reason = "토큰 없음"
 			}
 			s.tokenFailures.add(r, "route", r.Pattern, "reason", reason)
-			return r, &apiError{http.StatusUnauthorized, "토큰이 올바르지 않습니다. 웹 UI에서 새 토큰을 만들어 주세요"}
+			return r, errBadToken
 		}
 		r = withToken(r, t)
 		if wait > 0 {

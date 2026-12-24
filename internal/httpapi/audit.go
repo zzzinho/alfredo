@@ -105,9 +105,13 @@ func withToken(r *http.Request, t tokenInfo) *http.Request {
 	return r.WithContext(context.WithValue(r.Context(), tokenKey{}, t))
 }
 
-// tokenAttrs 는 tokenOnly 경로에서만 부른다.
+// requestTokenInfo 는 tokenOnly 경로에서만 부른다.
+func requestTokenInfo(r *http.Request) tokenInfo {
+	return r.Context().Value(tokenKey{}).(tokenInfo)
+}
+
 func tokenAttrs(r *http.Request) []any {
-	t := r.Context().Value(tokenKey{}).(tokenInfo)
+	t := requestTokenInfo(r)
 	return []any{"token", logText(t.Name), "token_id", t.ID}
 }
 

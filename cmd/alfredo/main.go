@@ -67,13 +67,7 @@ func run(ctx context.Context) error {
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	srv := &http.Server{
-		Handler:           handler,
-		ReadHeaderTimeout: 5 * time.Second,
-		IdleTimeout:       2 * time.Minute,
-		// 열린 SSE 는 Shutdown 만으로 끝나지 않는다. 요청 ctx 가 함께 취소돼야 한다.
-		BaseContext: func(net.Listener) context.Context { return ctx },
-	}
+	srv := newServer(ctx, handler)
 	done := make(chan error, 2)
 	go func() { done <- svc.Run(ctx) }()
 	go func() { done <- srv.Serve(ln) }()
@@ -89,4 +83,18 @@ func run(ctx context.Context) error {
 		return nil
 	}
 	return first
+}
+
+func newServer(ctx context.Context, handler http.Handler) *http.Server {
+	return &http.Server{
+		Handler:           handler,
+		ReadHeaderTimeout: 5 * time.Second,
+		// 응답을 읽지 않는 연결을 끊는다. 가장 오래 걸리는 기기 삭제(본문 버리기까지 40초)보다 길어야 한다. SSE 는 스스로 늘린다.
+		WriteTimeout: time.Minute,
+		IdleTimeout:  2 * time.Minute,
+		// 기본값 1MB 는 연결 몇백 개로 메모리를 다 쓴다. 상위 도메인의 큰 쿠키가 함께 올 수 있어 더 줄이지 않는다.
+		MaxHeaderBytes: 32 << 10,
+		// 열린 SSE 는 Shutdown 만으로 끝나지 않는다. 요청 ctx 가 함께 취소돼야 한다.
+		BaseContext: func(net.Listener) context.Context { return ctx },
+	}
 }

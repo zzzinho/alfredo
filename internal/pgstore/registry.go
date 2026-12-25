@@ -156,14 +156,16 @@ func (r *registry) ForgetNode(ctx context.Context, fabric, node uint64) error {
 }
 
 func (r *registry) SavePairing(ctx context.Context, fabric, node uint64, fingerprint string) error {
+	mac, _ := r.key.seal(fingerprint)
 	return r.exec(ctx, `INSERT INTO pairings VALUES ($1, $2, $3) ON CONFLICT (fabric, node) DO UPDATE SET mac = excluded.mac`,
-		number(fabric), number(node), r.key.mac(fingerprint))
+		number(fabric), number(node), mac)
 }
 
 func (r *registry) PairedNodes(ctx context.Context, fabric uint64, fingerprint string) (nodes []uint64, err error) {
+	mac, _ := r.key.seal(fingerprint)
 	err = r.do(ctx, func(ctx context.Context) error {
 		nodes, err = collect(ctx, r.db, func(rows *sql.Rows) (node uint64, err error) { return node, rows.Scan(&node) },
-			`SELECT node FROM pairings WHERE fabric = $1 AND mac = $2 ORDER BY node::numeric`, number(fabric), r.key.mac(fingerprint))
+			`SELECT node FROM pairings WHERE fabric = $1 AND mac = $2 ORDER BY node::numeric`, number(fabric), mac)
 		return err
 	})
 	return nodes, err

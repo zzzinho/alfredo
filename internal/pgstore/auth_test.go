@@ -261,7 +261,7 @@ func TestSecretsBindStoredValues(t *testing.T) {
 	for _, table := range []string{"tokens", "sessions", "pairings", "names", "commissions"} {
 		dump.WriteString(query[string](t, admin, fmt.Sprintf(`SELECT coalesce(string_agg(x::text, E'\n'), '') FROM %s x`, table)))
 	}
-	if n := strings.Count(dump.String(), `\\x`); n != 3 {
+	if n := strings.Count(dump.String(), `\\x`); n != 5 {
 		t.Fatalf("저장한 값 %d개를 읽었다: %s", n, dump.String())
 	}
 	for _, secret := range []string{raw, session, "fingerprint", testPassword, testPassword + session, session + testPassword} {
@@ -269,5 +269,41 @@ func TestSecretsBindStoredValues(t *testing.T) {
 		if strings.Contains(dump.String(), secret) || strings.Contains(dump.String(), hex.EncodeToString(sum[:])) {
 			t.Errorf("표에 %q 의 원문이나 SHA-256 이 있다", secret)
 		}
+	}
+}
+
+// 데이터베이스의 주인은 비교 방법까지 바꿀 수 있다. 저장 키를 모르면 그래도 토큰이나 로그인을 만들 수 없어야 한다.
+func TestDatabaseOwnerCannotForge(t *testing.T) {
+	const alwaysEqual = `CREATE FUNCTION public.yes(bytea, bytea) RETURNS bool LANGUAGE sql AS 'SELECT true';
+		CREATE OPERATOR public.= (LEFTARG = bytea, RIGHTARG = bytea, FUNCTION = public.yes)`
+	tests := []struct {
+		name     string
+		tamper   []string
+		searched string // 앱의 search_path
+	}{
+		{"찾는 값을 알아내 다른 행에 심는다", []string{`UPDATE tokens SET proof = sha256('x')`, `UPDATE sessions SET proof = sha256('x')`}, "public"},
+		{"무엇을 비교하든 같다고 답한다", []string{alwaysEqual}, "public, pg_catalog"},
+		{"제한을 다 쓴 토큰에도 같다고 답한다", []string{alwaysEqual, `UPDATE tokens SET rested_at = clock_timestamp() + '60 s'`}, "public, pg_catalog"},
+	}
+	for i, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dsn, admin := database(t)
+			s := open(t, pgstore.Config{URL: dsn})
+			token, session := createToken(t, s, "t"), must[string](t)(s.Sessions().Create(t.Context()))
+			if i > 0 { // 아무 값이나 만들어 온 사람
+				token, session = "forged", "forged"
+			}
+			for _, q := range tt.tamper {
+				exec(t, admin, q)
+			}
+			exec(t, admin, `ALTER DATABASE `+query[string](t, admin, `SELECT current_database()`)+` SET search_path = `+tt.searched)
+			s = open(t, pgstore.Config{URL: dsn})
+			if got, wait, ok, err := s.Tokens().Use(t.Context(), token); err != nil || ok {
+				t.Errorf("토큰이 통했다: %+v, %v, %v, %v", got, wait, ok, err)
+			}
+			if alive := must[bool](t)(s.Sessions().Alive(t.Context(), session)); alive {
+				t.Error("로그인이 통했다")
+			}
+		})
 	}
 }

@@ -1,10 +1,12 @@
--- mac 은 모두 저장 키로 만든 HMAC-SHA256 이다. fabric 과 node 는 부호 없는 64비트라 bigint 에 들어가지 않는다.
+-- mac 과 proof 는 저장 키로 만든 HMAC-SHA512 의 앞뒤 절반이다. mac 으로 찾고 proof 는 앱이 확인한다.
+-- fabric 과 node 는 부호 없는 64비트라 bigint 에 들어가지 않는다.
 
 CREATE TABLE tokens (
   seq bigint GENERATED ALWAYS AS IDENTITY,
   id text PRIMARY KEY,
   name text NOT NULL,
   mac bytea NOT NULL UNIQUE CHECK (octet_length(mac) = 32),
+  proof bytea NOT NULL CHECK (octet_length(proof) = 32),
   created_at timestamptz NOT NULL,
   last_used_at timestamptz,
   rested_at timestamptz NOT NULL DEFAULT '-infinity' -- 요청 제한이 다 회복되는 때
@@ -12,6 +14,7 @@ CREATE TABLE tokens (
 
 CREATE TABLE sessions (
   mac bytea PRIMARY KEY CHECK (octet_length(mac) = 32),
+  proof bytea NOT NULL CHECK (octet_length(proof) = 32),
   expires_at timestamptz NOT NULL
 );
 

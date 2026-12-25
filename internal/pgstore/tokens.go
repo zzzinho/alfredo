@@ -2,6 +2,7 @@ package pgstore
 
 import (
 	"context"
+	"crypto/hmac"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -28,9 +29,9 @@ var (
 
 	// 한 문장이라야 겹친 요청이 같은 여유를 두 번 쓰지 못한다. 틀린 토큰과 넘친 요청은 0행이라 쓰기가 없다.
 	spendToken = `UPDATE tokens SET rested_at = ` + nextRest + `, last_used_at = clock_timestamp()
-		WHERE mac = $1 AND ` + excess + ` <= interval '0' RETURNING ` + tokenColumns
+		WHERE mac = $1 AND ` + excess + ` <= interval '0' RETURNING ` + tokenColumns + `, proof`
 	// 따로 읽어야 방금 지운 토큰을 "제한 초과" 로 잘못 답하지 않는다.
-	refusedToken = `SELECT ` + tokenColumns + `, extract(epoch FROM ` + excess + `)::float8 FROM tokens WHERE mac = $1`
+	refusedToken = `SELECT ` + tokenColumns + `, proof, extract(epoch FROM ` + excess + `)::float8 FROM tokens WHERE mac = $1`
 )
 
 const burst = httpapi.RequestBurst * httpapi.RequestEvery
@@ -51,7 +52,7 @@ func scanToken(row interface{ Scan(...any) error }, more ...any) (t httpapi.Toke
 }
 
 func (s *tokens) Use(ctx context.Context, raw string) (t httpapi.Token, wait time.Duration, ok bool, err error) {
-	mac := s.key.mac(raw)
+	mac, proof := s.key.seal(raw)
 	d, seen := s.denied.find(string(mac))
 	if d.wait > 0 {
 		return d.token, d.wait, true, nil
@@ -60,13 +61,17 @@ func (s *tokens) Use(ctx context.Context, raw string) (t httpapi.Token, wait tim
 		return httpapi.Token{}, 0, false, nil
 	}
 	err = s.do(ctx, func(ctx context.Context) error {
-		t, err = scanToken(s.db.QueryRowContext(ctx, spendToken, mac))
-		if !errors.Is(err, sql.ErrNoRows) {
+		var stored []byte
+		t, err = scanToken(s.db.QueryRowContext(ctx, spendToken, mac), &stored)
+		if err == nil && hmac.Equal(stored, proof) {
+			return nil
+		}
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
 		var seconds float64
-		t, err = scanToken(s.db.QueryRowContext(ctx, refusedToken, mac), &seconds)
-		if errors.Is(err, sql.ErrNoRows) {
+		t, err = scanToken(s.db.QueryRowContext(ctx, refusedToken, mac), &stored, &seconds)
+		if errors.Is(err, sql.ErrNoRows) || err == nil && !hmac.Equal(stored, proof) {
 			d = denial{unknown: true}
 			s.denied.remember(string(mac), d, unknownTokenFor, seen)
 			return nil
@@ -105,8 +110,9 @@ func (s *tokens) List(ctx context.Context) (list []httpapi.Token, err error) {
 
 func (s *tokens) Create(ctx context.Context, t httpapi.Token, raw string) error {
 	defer s.denied.forget() // 방금 만든 토큰을 모르는 토큰으로 기억하고 있을 수 있다
-	return s.exec(ctx, `WITH created AS (INSERT INTO tokens (id, name, mac, created_at, last_used_at) VALUES ($1, $2, $3, $4, $5) RETURNING 1)
-		SELECT pg_notify($6, $7) FROM created`, t.ID, t.Name, s.key.mac(raw), t.CreatedAt, t.LastUsedAt, channel, tokensChanged)
+	mac, proof := s.key.seal(raw)
+	return s.exec(ctx, `WITH created AS (INSERT INTO tokens (id, name, mac, proof, created_at, last_used_at) VALUES ($1, $2, $3, $4, $5, $6) RETURNING 1)
+		SELECT pg_notify($7, $8) FROM created`, t.ID, t.Name, mac, proof, t.CreatedAt, t.LastUsedAt, channel, tokensChanged)
 }
 
 func (s *tokens) Delete(ctx context.Context, id string) (t httpapi.Token, ok bool, err error) {

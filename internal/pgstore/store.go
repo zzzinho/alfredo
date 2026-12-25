@@ -6,6 +6,7 @@ import (
 	"crypto/hkdf"
 	"crypto/hmac"
 	"crypto/sha256"
+	"crypto/sha512"
 	"crypto/tls"
 	"database/sql"
 	"errors"
@@ -236,10 +237,14 @@ func deriveKey(key []byte, use string) macKey {
 	return k
 }
 
-func (k macKey) mac(value string) []byte {
-	h := hmac.New(sha256.New, k)
+// seal 의 mac 은 행을 찾는 값이고, proof 는 찾은 행을 앱이 직접 확인하는 값이다.
+// proof 는 물어볼 때 보내지 않는다. 표의 주인은 비교 방법까지 바꿀 수 있어, Postgres 가 찾았다는 답만 믿으면
+// 저장 키를 모르는 사람이 심은 행이 통한다.
+func (k macKey) seal(value string) (mac, proof []byte) {
+	h := hmac.New(sha512.New, k)
 	h.Write([]byte(value))
-	return h.Sum(nil)
+	sum := h.Sum(nil)
+	return sum[:32], sum[32:]
 }
 
 // bell 은 다음 변화 때 닫히는 채널을 나눠 준다.

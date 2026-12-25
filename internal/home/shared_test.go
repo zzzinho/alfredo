@@ -560,36 +560,64 @@ func TestCommissionResultWaitsForStore(t *testing.T) {
 	}
 }
 
-// lostReply 는 자리를 잡고도 답을 돌려주지 못하는 저장소다.
+// lostReply 는 하고 나서 답을 한 번 돌려주지 못하는 저장소다.
 type lostReply struct {
 	home.Registry
-	lose bool
+	reserve, save bool
 }
 
 func (r *lostReply) ReserveCommission(ctx context.Context, id string, lease time.Duration) error {
-	if err := r.Registry.ReserveCommission(ctx, id, lease); err != nil || !r.lose {
-		return err
-	}
-	return home.ErrStoreDown
+	err := r.Registry.ReserveCommission(ctx, id, lease)
+	return lose(&r.reserve, err)
 }
 
-func TestCommissionNeedsReservation(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		store := &lostReply{Registry: newOutage(t), lose: true}
-		s, ctrl := launch(t, store)
-		ctrl.handler.Connected(testInfo, nil)
-		started := 0
-		ctrl.commission = func(context.Context, string) (home.Node, error) { started++; return plugNamed(5, "P"), nil }
-		if _, err := s.Commission(testCode); !errors.Is(err, home.ErrStoreDown) {
-			t.Errorf("err=%v, want ErrStoreDown", err)
-		}
-		synctest.Wait()
-		if started != 0 {
-			t.Error("자리를 잡았는지 모르는데 등록했다")
-		}
-		store.lose = false
-		if _, err := s.Commission(testCode); err != nil {
-			t.Errorf("답을 받지 못한 자리가 남았다: %v", err)
-		}
-	})
+func (r *lostReply) SaveCommission(ctx context.Context, c home.Commission) error {
+	err := r.Registry.SaveCommission(ctx, c)
+	return lose(&r.save, err)
+}
+
+func lose(once *bool, err error) error {
+	if *once {
+		*once = false
+		return home.ErrStoreDown
+	}
+	return err
+}
+
+func TestCommissionStartsOnlyWhenRecorded(t *testing.T) {
+	tests := []struct {
+		name  string
+		store lostReply
+		shown []home.CommissionStatus // 시작하지 못한 등록이 화면에 남는 모습
+	}{
+		{"자리를 잡았는지 모른다", lostReply{reserve: true}, nil},
+		{"시작을 기록했는지 모른다", lostReply{save: true}, []home.CommissionStatus{home.CommissionFailed}},
+	}
+	for _, tt := range tests {
+		bubble(t, tt.name, func(t *testing.T) {
+			store := tt.store
+			store.Registry = newOutage(t)
+			s, ctrl := launch(t, &store)
+			ctrl.handler.Connected(testInfo, nil)
+			started := 0
+			ctrl.commission = func(context.Context, string) (home.Node, error) { started++; return plugNamed(5, "P"), nil }
+			if _, err := s.Commission(testCode); !errors.Is(err, home.ErrStoreDown) {
+				t.Errorf("err=%v, want ErrStoreDown", err)
+			}
+			synctest.Wait()
+			if started != 0 {
+				t.Error("기록했는지 모르는데 등록했다")
+			}
+			var shown []home.CommissionStatus
+			for _, c := range s.Snapshot().Commissions {
+				shown = append(shown, c.Status)
+			}
+			if !slices.Equal(shown, tt.shown) {
+				t.Errorf("화면의 등록 %v, want %v", shown, tt.shown)
+			}
+			if _, err := s.Commission(testCode); err != nil {
+				t.Errorf("바로 다시 시작할 수 없다: %v", err)
+			}
+		})
+	}
 }

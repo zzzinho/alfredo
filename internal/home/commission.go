@@ -98,7 +98,9 @@ func (s *Service) Commission(input string) (Commission, error) {
 		StartedAt: time.Now(),
 	}
 	if err := callStore(context.Background(), s.saving(c)); err != nil {
-		go retryUntil(expires, release)
+		// 답만 받지 못했고 시작한 것으로 기록됐을 수 있다. 그러면 자리를 풀 수 없고 끝난 것으로 기록해야 한다.
+		c.Status, c.Message = CommissionFailed, "저장소에 기록하지 못해 등록을 시작하지 않았습니다. 다시 시도해 주세요."
+		go retryUntil(expires, s.saving(c))
 		return Commission{}, err
 	}
 	s.mu.Lock()

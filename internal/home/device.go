@@ -128,6 +128,14 @@ func deviceEndpoints(n Node) []endpoint {
 	return []endpoint{{node: n, id: 1}}
 }
 
+// lacksDevice 는 다 읽은 노드에 그 기기가 없는지다. endpoint 목록(PartsList)을 아직 읽지 않은 노드로는 모른다.
+func lacksDevice(n Node, id DeviceID) bool {
+	parts := value[[]uint16](n, 0, clusterDescriptor, 3)
+	return parts != nil &&
+		!slices.ContainsFunc(*parts, func(ep uint16) bool { return endpoint{node: n, id: ep}.deviceID() == id }) &&
+		!slices.ContainsFunc(deviceEndpoints(n), func(e endpoint) bool { return e.deviceID() == id })
+}
+
 // device 는 이름을 뺀 기기다.
 func (e endpoint) device(connected bool) Device {
 	d := Device{

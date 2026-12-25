@@ -170,7 +170,7 @@ func (s *Service) Rename(ctx context.Context, id DeviceID, name string) (Device,
 	return d, nil
 }
 
-// isGone 은 컨트롤러가 그 기기의 노드가 없다고 답했을 때만 true 다.
+// isGone 은 컨트롤러가 그 기기의 노드가 없다고 하거나, 준 노드에 그 기기가 없을 때만 true 다.
 // 내 목록에 없는 것만으로는 모른다. 끊긴 것을 아직 모르는 동안 다른 앱에는 보일 수 있다.
 func (s *Service) isGone(ctx context.Context, fabric uint64, id DeviceID) bool {
 	s.mu.Lock()
@@ -181,14 +181,15 @@ func (s *Service) isGone(ctx context.Context, fabric uint64, id DeviceID) bool {
 	}
 	ctx, cancel := context.WithTimeout(ctx, nodeCheckTimeout)
 	defer cancel()
-	exists, err := s.ctrl.NodeExists(ctx, id.node())
-	if err != nil {
+	n, err := s.ctrl.Node(ctx, id.node())
+	gone := errors.Is(err, ErrNotFound) || err == nil && lacksDevice(n, id)
+	if err != nil && !gone {
 		slog.Warn("이름을 쓰는 기기가 남아 있는지 확인하지 못해 넘겨받지 않음", "device", id, "err", err)
 		return false
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return !exists && s.fabric == fabric
+	return gone && s.fabric == fabric
 }
 
 func (s *Service) RemoveNode(ctx context.Context, node uint64) error {

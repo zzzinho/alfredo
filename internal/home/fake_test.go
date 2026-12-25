@@ -36,7 +36,7 @@ type fakeController struct {
 	commission func(ctx context.Context, code string) (home.Node, error)
 	reconnect  func()
 	parse      func(ctx context.Context) (home.PairingCode, error) // nil 이면 testPairing
-	exists     func(ctx context.Context) (bool, error)             // nil 이면 노드가 없다고 답한다
+	node       func(ctx context.Context) (home.Node, error)        // nil 이면 노드가 없다고 답한다
 }
 
 func (f *fakeController) Run(ctx context.Context, h home.Handler) error {
@@ -46,11 +46,11 @@ func (f *fakeController) Run(ctx context.Context, h home.Handler) error {
 	return ctx.Err()
 }
 
-func (f *fakeController) NodeExists(ctx context.Context, _ uint64) (bool, error) {
-	if f.exists != nil {
-		return f.exists(ctx)
+func (f *fakeController) Node(ctx context.Context, _ uint64) (home.Node, error) {
+	if f.node != nil {
+		return f.node(ctx)
 	}
-	return false, nil
+	return home.Node{}, home.ErrNotFound
 }
 
 func (f *fakeController) record(s sent, payload any) error {

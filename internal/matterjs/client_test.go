@@ -507,9 +507,9 @@ func TestCommandsSendDocumentedRequests(t *testing.T) {
 			args:    `{"node_id":7}`,
 		},
 		{
-			name: "노드가 있는지 묻는다",
+			name: "노드를 묻는다",
 			call: func(ctx context.Context, c *Client) error {
-				_, err := c.NodeExists(ctx, 18446744073709551615)
+				_, err := c.Node(ctx, 18446744073709551615)
 				return err
 			},
 			command: "get_node",
@@ -610,24 +610,28 @@ func TestCommandFailures(t *testing.T) {
 }
 
 // 없다고 답한 때에만 없는 것이다. 모르는 것을 없다고 하면 살아 있는 기기의 이름을 빼앗는다.
-func TestNodeExists(t *testing.T) {
+func TestNode(t *testing.T) {
+	unknown := errors.New("")
 	tests := []struct {
-		name   string
-		serve  func(*peer)
-		exists bool
-		fails  bool
+		name  string
+		serve func(*peer)
+		want  error // unknown 이면 ErrNotFound 가 아닌 오류
 	}{
-		{"꺼진 노드도 있는 것이다", answer(`"result":{"node_id":7,"available":false,"attributes":{}}`), true, false},
-		{"서버가 없다고 답했다", answer(`"error_code":5,"details":"Node 7 does not exist"`), false, false},
-		{"다른 이유의 실패로는 알 수 없다", answer(`"error_code":0,"details":"Operation aborted"`), false, true},
-		{"답하기 전에 끊기면 알 수 없다", func(p *peer) { p.startListening(oneNode); p.recv() }, false, true},
+		{"꺼진 노드도 있는 것이다", answer(`"result":{"node_id":7,"available":false,"attributes":{"0/29/3":[1]}}`), nil},
+		{"서버가 없다고 답했다", answer(`"error_code":5,"details":"Node 7 does not exist"`), home.ErrNotFound},
+		{"다른 이유의 실패로는 알 수 없다", answer(`"error_code":0,"details":"Operation aborted"`), unknown},
+		{"답하기 전에 끊기면 알 수 없다", func(p *peer) { p.startListening(oneNode); p.recv() }, unknown},
+		{"읽을 수 없는 답으로는 알 수 없다", answer(`"result":[]`), unknown},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			c, _ := connect(t, tt.serve)
-			exists, err := c.NodeExists(t.Context(), 7)
-			if exists != tt.exists || (err != nil) != tt.fails {
-				t.Errorf("got %t, %v", exists, err)
+			n, err := c.Node(t.Context(), 7)
+			if (err == nil) != (tt.want == nil) || errors.Is(err, home.ErrNotFound) != (tt.want == home.ErrNotFound) {
+				t.Errorf("err = %v, want %v", err, tt.want)
+			}
+			if err == nil && (n.ID != 7 || n.Available || string(n.Attributes["0/29/3"]) != "[1]") {
+				t.Errorf("노드 = %+v", n)
 			}
 		})
 	}

@@ -228,28 +228,35 @@ func TestDeviceRemovedDuringRenameLeavesNoName(t *testing.T) {
 }
 
 func TestRenameTakesNameOnlyFromGoneDevice(t *testing.T) {
-	present := func(ok bool, err error) func(context.Context) (bool, error) {
-		return func(context.Context) (bool, error) { return ok, err }
+	answers := func(n home.Node, err error) func(context.Context) (home.Node, error) {
+		return func(context.Context) (home.Node, error) { return n, err }
 	}
-	both := []home.Node{plugNamed(1, "거실"), plugNamed(2, "P")}
+	living, other := plugNamed(1, "거실"), plugNamed(2, "P")
+	bridge := func(parts string, a attrs) home.Node {
+		return with(node(1, attrs{"0/40/3": `"거실"`, "0/29/3": parts}), a)
+	}
+	unplugged := bridge(`[2]`, attrs{"2/29/0": `[]`, "2/6/0": "false"})
 	tests := []struct {
-		name   string
-		nodes  []home.Node // 1-1 이 "거실" 을 받은 뒤의 목록
-		exists func(context.Context) (bool, error)
-		want   error
+		name  string
+		nodes []home.Node // 1-1 이 "거실" 을 받은 뒤의 목록
+		node  func(context.Context) (home.Node, error)
+		want  error
 	}{
-		{"컨트롤러가 없다고 하면 넘겨받는다", both[1:], present(false, nil), nil},
-		{"컨트롤러에는 있으면 거부한다", both[1:], present(true, nil), home.ErrNameTaken},
-		{"컨트롤러가 끊겼으면 거부한다", both[1:], present(false, home.ErrControllerDown), home.ErrNameTaken},
-		{"컨트롤러가 5초 안에 답하지 않으면 거부한다", both[1:], func(ctx context.Context) (bool, error) { <-ctx.Done(); return false, ctx.Err() }, home.ErrNameTaken},
-		{"목록에 보이면 컨트롤러에 묻지 않고 거부한다", both, present(false, nil), home.ErrNameTaken},
-		{"노드는 있고 그 endpoint 만 없으면 거부한다", []home.Node{node(1, attrs{"0/40/3": `"거실"`, "2/29/0": `[]`, "2/6/0": "false"}), both[1]}, present(true, nil), home.ErrNameTaken},
+		{"컨트롤러가 없다고 하면 넘겨받는다", []home.Node{other}, answers(home.Node{}, home.ErrNotFound), nil},
+		{"브리지에서 뺀 기기면 넘겨받는다", []home.Node{unplugged, other}, answers(unplugged, nil), nil},
+		{"컨트롤러에는 있으면 거부한다", []home.Node{other}, answers(with(living, attrs{"0/29/3": `[1]`}), nil), home.ErrNameTaken},
+		{"노드를 다 읽지 않았으면 거부한다", []home.Node{other}, answers(node(1, nil), nil), home.ErrNameTaken},
+		{"노드에는 있고 그 기기만 아직 읽지 않았으면 거부한다", []home.Node{other}, answers(bridge(`[1,2]`, attrs{"2/6/0": "false"}), nil), home.ErrNameTaken},
+		{"endpoint 목록에서 빠졌어도 아직 기기로 보이면 거부한다", []home.Node{other}, answers(with(living, attrs{"0/29/3": `[2]`}), nil), home.ErrNameTaken},
+		{"컨트롤러가 끊겼으면 거부한다", []home.Node{other}, answers(home.Node{}, home.ErrControllerDown), home.ErrNameTaken},
+		{"컨트롤러가 5초 안에 답하지 않으면 거부한다", []home.Node{other}, func(ctx context.Context) (home.Node, error) { <-ctx.Done(); return home.Node{}, ctx.Err() }, home.ErrNameTaken},
+		{"목록에 보이면 컨트롤러에 묻지 않고 거부한다", []home.Node{living, other}, answers(home.Node{}, home.ErrNotFound), home.ErrNameTaken},
 	}
 	for _, tt := range tests {
 		bubble(t, tt.name, func(t *testing.T) {
-			s, ctrl := settled(t, both...)
+			s, ctrl := settled(t, living, other)
 			ctrl.handler.Connected(testInfo, tt.nodes)
-			ctrl.exists = tt.exists
+			ctrl.node = tt.node
 			synctest.Wait()
 			begin := time.Now()
 			if _, err := s.Rename(t.Context(), "2-1", "거실"); !errors.Is(err, tt.want) {
@@ -262,7 +269,7 @@ func TestRenameTakesNameOnlyFromGoneDevice(t *testing.T) {
 			if tt.want == nil {
 				holder = "2-1"
 			}
-			ctrl.handler.Connected(testInfo, both)
+			ctrl.handler.Connected(testInfo, []home.Node{living, other})
 			synctest.Wait()
 			if d, err := s.Find(t.Context(), "거실"); d.ID != holder {
 				t.Errorf("거실은 %q %v, want %s", d.ID, err, holder)

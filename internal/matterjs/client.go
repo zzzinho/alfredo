@@ -184,6 +184,14 @@ func (c *Client) Remove(ctx context.Context, node uint64) error {
 	return err
 }
 
+func (c *Client) NodeExists(ctx context.Context, node uint64) (bool, error) {
+	_, err := c.call(ctx, "get_node", map[string]any{"node_id": node})
+	if errors.Is(err, home.ErrNotFound) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 func (c *Client) call(ctx context.Context, command string, args any) (json.RawMessage, error) {
 	s := c.session.Load()
 	if s == nil {

@@ -506,12 +506,22 @@ func TestCommandsSendDocumentedRequests(t *testing.T) {
 			command: "remove_node",
 			args:    `{"node_id":7}`,
 		},
+		{
+			name: "노드가 있는지 묻는다",
+			call: func(ctx context.Context, c *Client) error {
+				_, err := c.NodeExists(ctx, 18446744073709551615)
+				return err
+			},
+			command: "get_node",
+			args:    `{"node_id":18446744073709551615}`,
+		},
 	}
 	results := map[string]string{
 		"device_command":       `null`,
 		"write_attribute":      `[{"Path":{"EndpointId":1,"ClusterId":513,"AttributeId":18},"Status":0}]`,
 		"commission_with_code": `{"node_id":9,"available":true,"attributes":{}}`,
 		"remove_node":          `null`,
+		"get_node":             `{"node_id":18446744073709551615,"available":false,"attributes":{}}`,
 
 		"parse_onboarding_payload": `{"type":"manual","short_discriminator":15,"setup_pin_code":20202021}`,
 	}
@@ -594,6 +604,30 @@ func TestCommandFailures(t *testing.T) {
 				if errors.Is(err, s) != (s == tt.want) {
 					t.Errorf("오류 = %v, want %v", err, tt.want)
 				}
+			}
+		})
+	}
+}
+
+// 없다고 답한 때에만 없는 것이다. 모르는 것을 없다고 하면 살아 있는 기기의 이름을 빼앗는다.
+func TestNodeExists(t *testing.T) {
+	tests := []struct {
+		name   string
+		serve  func(*peer)
+		exists bool
+		fails  bool
+	}{
+		{"꺼진 노드도 있는 것이다", answer(`"result":{"node_id":7,"available":false,"attributes":{}}`), true, false},
+		{"서버가 없다고 답했다", answer(`"error_code":5,"details":"Node 7 does not exist"`), false, false},
+		{"다른 이유의 실패로는 알 수 없다", answer(`"error_code":0,"details":"Operation aborted"`), false, true},
+		{"답하기 전에 끊기면 알 수 없다", func(p *peer) { p.startListening(oneNode); p.recv() }, false, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c, _ := connect(t, tt.serve)
+			exists, err := c.NodeExists(t.Context(), 7)
+			if exists != tt.exists || (err != nil) != tt.fails {
+				t.Errorf("got %t, %v", exists, err)
 			}
 		})
 	}

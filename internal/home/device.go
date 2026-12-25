@@ -63,6 +63,13 @@ func (e endpoint) deviceID() DeviceID {
 	return DeviceID(fmt.Sprintf("%d-%d", e.node.ID, e.id))
 }
 
+// node 는 ID 의 노드 번호다. 모양이 다르면 0 이다.
+func (id DeviceID) node() uint64 {
+	number, _, _ := strings.Cut(string(id), "-")
+	node, _ := strconv.ParseUint(number, 10, 64)
+	return node
+}
+
 // value 는 attribute 가 없거나 null 이거나 다른 형식이면 nil 이다.
 func value[T any](n Node, endpoint uint16, cluster, attribute uint32) *T {
 	var v *T

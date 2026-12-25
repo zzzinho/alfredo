@@ -3,7 +3,6 @@ package home_test
 import (
 	"errors"
 	"math"
-	"path/filepath"
 	"testing"
 
 	"github.com/zzzinho/alfredo/internal/home"
@@ -112,7 +111,7 @@ func TestExecuteNeedsController(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			s, ctrl := newService(t, filepath.Join(t.TempDir(), "labels.json"))
+			s, ctrl := newService(t, t.TempDir())
 			tt.setup(ctrl.handler)
 			err := s.Execute(t.Context(), "5-1", home.Command{Action: home.ActionOn})
 			if !errors.Is(err, home.ErrControllerDown) || len(ctrl.sent) != 0 {

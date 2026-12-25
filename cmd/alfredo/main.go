@@ -51,7 +51,7 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	svc, err := home.NewService(ctrl, filepath.Join(dataDir, "labels.json"), filepath.Join(dataDir, "pairings.json"))
+	registry, err := filestore.NewRegistry(dataDir)
 	if err != nil {
 		return err
 	}
@@ -66,6 +66,7 @@ func run(ctx context.Context) error {
 			return err
 		}
 	}
+	svc := home.NewService(ctrl, registry)
 	handler, err := httpapi.New(httpapi.Config{
 		Home:         svc,
 		Static:       web.Static(),

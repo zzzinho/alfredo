@@ -9,7 +9,9 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"testing/synctest"
 
+	"github.com/zzzinho/alfredo/internal/filestore"
 	"github.com/zzzinho/alfredo/internal/home"
 )
 
@@ -24,7 +26,8 @@ type sent struct {
 }
 
 type fakeController struct {
-	handler home.Handler
+	handler home.Handler // running 이 닫힌 뒤에 읽는다
+	running chan struct{}
 
 	mu         sync.Mutex
 	sent       []sent
@@ -33,11 +36,21 @@ type fakeController struct {
 	commission func(ctx context.Context, code string) (home.Node, error)
 	reconnect  func()
 	parse      func(ctx context.Context) (home.PairingCode, error) // nil 이면 testPairing
+	exists     func(ctx context.Context) (bool, error)             // nil 이면 노드가 없다고 답한다
 }
 
-func (f *fakeController) Run(_ context.Context, h home.Handler) error {
+func (f *fakeController) Run(ctx context.Context, h home.Handler) error {
 	f.handler = h
-	return nil
+	close(f.running)
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func (f *fakeController) NodeExists(ctx context.Context, _ uint64) (bool, error) {
+	if f.exists != nil {
+		return f.exists(ctx)
+	}
+	return false, nil
 }
 
 func (f *fakeController) record(s sent, payload any) error {
@@ -95,25 +108,48 @@ var testPairing = home.PairingCode{ShortDiscriminator: 15, PIN: 20202021}
 
 var testInfo = home.ControllerInfo{Version: "test", FabricID: 1}
 
-// newService 의 컨트롤러는 아직 접속하지 않았다. 등록 기록은 labelsPath 옆에 둔다.
-func newService(t *testing.T, labelsPath string) (*home.Service, *fakeController) {
+// newService 의 컨트롤러는 아직 접속하지 않았다. dir 이 같으면 다시 켠 것이다.
+func newService(t *testing.T, dir string) (*home.Service, *fakeController) {
 	t.Helper()
-	ctrl := &fakeController{}
-	s, err := home.NewService(ctrl, labelsPath, filepath.Join(filepath.Dir(labelsPath), "pairings.json"))
+	registry, err := filestore.NewRegistry(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Run(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+	return launch(t, registry)
+}
+
+func launch(t *testing.T, registry home.Registry) (*home.Service, *fakeController) {
+	t.Helper()
+	ctrl := &fakeController{running: make(chan struct{})}
+	s := home.NewService(ctrl, registry)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { s.Run(ctx); close(done) }()
+	t.Cleanup(func() { cancel(); <-done })
+	<-ctrl.running
 	return s, ctrl
 }
 
+// connected 는 이름이 정해지기를 기다리지 않는다.
 func connected(t *testing.T, nodes ...home.Node) (*home.Service, *fakeController) {
 	t.Helper()
-	s, ctrl := newService(t, filepath.Join(t.TempDir(), "labels.json"))
+	s, ctrl := newService(t, t.TempDir())
 	ctrl.handler.Connected(testInfo, nodes)
 	return s, ctrl
+}
+
+// settled 는 synctest 안에서만 쓴다. 이름이 모두 정해진 뒤에 돌아온다.
+func settled(t *testing.T, nodes ...home.Node) (*home.Service, *fakeController) {
+	t.Helper()
+	s, ctrl := connected(t, nodes...)
+	synctest.Wait()
+	return s, ctrl
+}
+
+// bubble 은 가짜 시계로 도는 하위 테스트다. synctest.Wait 가 저장소에 맡긴 일이 끝나기를 기다린다.
+func bubble(t *testing.T, name string, f func(*testing.T)) {
+	t.Helper()
+	t.Run(name, func(t *testing.T) { synctest.Test(t, f) })
 }
 
 func readFixture(t *testing.T, name string, v any) {

@@ -120,7 +120,6 @@ func TestCommissionFailureTellsWhatToDo(t *testing.T) {
 		{"인증서 거부", fail(home.ReasonAttestation), "정식 인증"},
 		{"그 밖의 이유", fail(home.ReasonOther), "등록 대기 상태로 되돌린"},
 		{"모르는 이유", fail("brand-new"), "등록 대기 상태로 되돌린"},
-		{"컨트롤러 끊김", fmt.Errorf("ws: %w", home.ErrControllerDown), "다시 연결된 뒤"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -140,31 +139,77 @@ func TestCommissionFailureTellsWhatToDo(t *testing.T) {
 	}
 }
 
-func TestCommissionStopsAfterTimeLimit(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		s, ctrl := connected(t)
-		ctrl.commission = func(ctx context.Context, _ string) (home.Node, error) {
-			<-ctx.Done()
-			return home.Node{}, ctx.Err()
-		}
-		if _, err := s.Commission(testCode); err != nil {
-			t.Fatal(err)
-		}
-		time.Sleep(3*time.Minute + 29*time.Second)
-		if _, err := s.Commission(testCode); !errors.Is(err, home.ErrInvalid) {
-			t.Errorf("도는 중에 또 시작했다: %v", err)
-		}
-		time.Sleep(time.Second)
-		synctest.Wait()
-		all := s.Snapshot().Commissions
-		if len(all) != 1 || all[0].Status != home.CommissionFailed || !strings.Contains(all[0].Message, "제시간에") {
-			t.Errorf("작업 %+v", all)
-		}
-		if _, err := s.Commission(testCode); err != nil {
-			t.Errorf("끝난 뒤에도 시작할 수 없다: %v", err)
-		}
-		time.Sleep(4 * time.Minute)
-	})
+// 컨트롤러는 답을 주지 못해도 등록을 계속한다. 바로 실패로 끝내고 다시 시도하면 등록 두 개가 함께 돈다.
+func TestCommissionWithoutAnswerKeepsItsPlace(t *testing.T) {
+	tests := []struct {
+		name string
+		do   func(ctx context.Context) error
+	}{
+		{"연결이 끊겼다", func(context.Context) error { return fmt.Errorf("ws: %w", home.ErrControllerDown) }},
+		{"3분 30초 안에 답이 없다", func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }},
+	}
+	for _, tt := range tests {
+		bubble(t, tt.name, func(t *testing.T) {
+			s, ctrl := settled(t)
+			ctrl.commission = func(ctx context.Context, _ string) (home.Node, error) { return home.Node{}, tt.do(ctx) }
+			if _, err := s.Commission(testCode); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(3*time.Minute + 59*time.Second)
+			if got := s.Snapshot().Commissions[0].Status; got != home.CommissionRunning {
+				t.Errorf("4분이 되기 전의 상태 %s", got)
+			}
+			if _, err := s.Commission(testCode); !errors.Is(err, home.ErrInvalid) {
+				t.Errorf("4분이 되기 전에 또 시작했다: %v", err)
+			}
+			time.Sleep(time.Second)
+			synctest.Wait()
+			all := s.Snapshot().Commissions
+			if len(all) != 1 || all[0].Status != home.CommissionFailed || all[0].Message != home.CommissionLost {
+				t.Errorf("4분이 지난 작업 %+v", all)
+			}
+			if _, err := s.Commission(testCode); err != nil {
+				t.Errorf("4분이 지나도 시작할 수 없다: %v", err)
+			}
+			time.Sleep(4 * time.Minute)
+		})
+	}
+}
+
+// 시작하지 않은 등록은 자리를 남기지 않는다.
+func TestRefusedCommissionFreesItsPlace(t *testing.T) {
+	tests := []struct {
+		name  string
+		spoil func(*fakeController)
+	}{
+		{"컨트롤러가 끊겼다", func(c *fakeController) { c.handler.Disconnected(errors.New("EOF")) }},
+		{"코드가 틀렸다", func(c *fakeController) {
+			c.parse = func(context.Context) (home.PairingCode, error) {
+				return home.PairingCode{}, &home.CommissionError{Reason: home.ReasonInvalidCode}
+			}
+		}},
+		{"확인하는 동안 끊겼다", func(c *fakeController) {
+			c.parse = func(context.Context) (home.PairingCode, error) {
+				c.handler.Disconnected(errors.New("EOF"))
+				return testPairing, nil
+			}
+		}},
+	}
+	for _, tt := range tests {
+		bubble(t, tt.name, func(t *testing.T) {
+			s, ctrl := settled(t)
+			tt.spoil(ctrl)
+			if _, err := s.Commission(testCode); err == nil {
+				t.Fatal("거부하지 않았다")
+			}
+			ctrl.parse = nil
+			ctrl.handler.Connected(testInfo, nil)
+			ctrl.commission = func(context.Context, string) (home.Node, error) { return plugNamed(5, "P"), nil }
+			if _, err := s.Commission(testCode); err != nil {
+				t.Errorf("바로 다시 시작할 수 없다: %v", err)
+			}
+		})
+	}
 }
 
 func TestCommissionWaitsForController(t *testing.T) {
@@ -180,7 +225,7 @@ func TestCommissionWaitsForController(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				s, ctrl := newService(t, filepath.Join(t.TempDir(), "labels.json"))
+				s, ctrl := newService(t, t.TempDir())
 				ctrl.commission = func(context.Context, string) (home.Node, error) { return plugNamed(5, "P"), nil }
 				begin := time.Now()
 				ctrl.reconnect = func() {
@@ -268,7 +313,7 @@ func TestCommissionRefusesRegisteredDevice(t *testing.T) {
 		{"PIN 이 다른 코드는 받는다", parsesTo(home.PairingCode{ShortDiscriminator: 15, PIN: 20202022}), ""},
 		{"discriminator 가 다른 코드는 받는다", parsesTo(home.PairingCode{ShortDiscriminator: 14, PIN: 20202021}), ""},
 		{"오프라인이면 초기화했을 수 있어 받는다", func(_ *home.Service, c *fakeController) { c.handler.NodeChanged(offline) }, ""},
-		{"Alfredo 에서 지웠으면 받는다", func(s *home.Service, _ *fakeController) { s.RemoveNode(t.Context(), 5) }, ""},
+		{"Alfredo 에서 지웠으면 받는다", func(s *home.Service, _ *fakeController) { s.RemoveNode(context.Background(), 5) }, ""},
 		{"지운 번호를 다른 기기가 받아도 옛 코드로 막지 않는다", func(_ *home.Service, c *fakeController) {
 			c.handler.NodeRemoved(5)
 			c.handler.NodeChanged(registered)
@@ -281,8 +326,8 @@ func TestCommissionRefusesRegisteredDevice(t *testing.T) {
 		for _, restart := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/다시 켬=%t", tt.name, restart), func(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
-					path := filepath.Join(t.TempDir(), "labels.json")
-					s, ctrl := newService(t, path)
+					dir := t.TempDir()
+					s, ctrl := newService(t, dir)
 					ctrl.handler.Connected(testInfo, nil)
 					ctrl.commission = func(context.Context, string) (home.Node, error) { return registered, nil }
 					if _, err := s.Commission(testCode); err != nil {
@@ -293,10 +338,11 @@ func TestCommissionRefusesRegisteredDevice(t *testing.T) {
 						t.Fatal(err)
 					}
 					if restart {
-						s, ctrl = newService(t, path)
+						s, ctrl = newService(t, dir)
 						ctrl.handler.Connected(testInfo, []home.Node{registered})
 					}
 					ctrl.commission = func(context.Context, string) (home.Node, error) { return plugNamed(6, "Q"), nil }
+					synctest.Wait()
 					tt.then(s, ctrl)
 					_, err := s.Commission(testCode)
 					synctest.Wait()
@@ -309,8 +355,8 @@ func TestCommissionRefusesRegisteredDevice(t *testing.T) {
 
 func TestRemovedDeviceIsForgottenAfterRestart(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		path := filepath.Join(t.TempDir(), "labels.json")
-		s, ctrl := newService(t, path)
+		dir := t.TempDir()
+		s, ctrl := newService(t, dir)
 		ctrl.handler.Connected(testInfo, nil)
 		ctrl.commission = func(context.Context, string) (home.Node, error) { return plugNamed(5, "P"), nil }
 		if _, err := s.Commission(testCode); err != nil {
@@ -318,8 +364,9 @@ func TestRemovedDeviceIsForgottenAfterRestart(t *testing.T) {
 		}
 		synctest.Wait()
 		ctrl.handler.NodeRemoved(5)
+		synctest.Wait()
 
-		again, ctrl := newService(t, path)
+		again, ctrl := newService(t, dir)
 		ctrl.handler.Connected(testInfo, []home.Node{plugNamed(5, "다른 기기")})
 		ctrl.commission = func(context.Context, string) (home.Node, error) { return plugNamed(6, "P"), nil }
 		if _, err := again.Commission(testCode); err != nil {
@@ -332,7 +379,7 @@ func TestRemovedDeviceIsForgottenAfterRestart(t *testing.T) {
 func TestCommissionSucceedsWhenPairingCannotBeSaved(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		dir := filepath.Join(t.TempDir(), "file")
-		s, ctrl := newService(t, filepath.Join(dir, "labels.json"))
+		s, ctrl := newService(t, dir)
 		if err := os.WriteFile(dir, nil, 0o600); err != nil { // 폴더 자리에 파일이 있다
 			t.Fatal(err)
 		}
@@ -379,7 +426,9 @@ func TestOnlyOneCommissionStarts(t *testing.T) {
 func TestCommissionHistoryKeepsLastTen(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s, ctrl := connected(t)
-		ctrl.commission = func(context.Context, string) (home.Node, error) { return home.Node{}, errors.New("x") }
+		ctrl.commission = func(context.Context, string) (home.Node, error) {
+			return home.Node{}, &home.CommissionError{Reason: home.ReasonOther}
+		}
 		var ids []string
 		for range 12 {
 			c, err := s.Commission(testCode)
@@ -406,7 +455,7 @@ func TestPairingCodeNeverLeaks(t *testing.T) {
 	defer slog.SetDefault(before)
 	synctest.Test(t, func(t *testing.T) {
 		dir := t.TempDir()
-		s, ctrl := newService(t, filepath.Join(dir, "labels.json"))
+		s, ctrl := newService(t, dir)
 		ctrl.handler.Connected(testInfo, nil)
 		tried := make(chan struct{})
 		ctrl.parse = func(context.Context) (home.PairingCode, error) {
@@ -414,7 +463,7 @@ func TestPairingCodeNeverLeaks(t *testing.T) {
 		}
 		ctrl.commission = func(_ context.Context, code string) (home.Node, error) {
 			<-tried
-			return home.Node{}, fmt.Errorf("commission %s: 실패", code)
+			return home.Node{}, &home.CommissionError{Reason: home.ReasonOther, Detail: "commission " + code}
 		}
 		_, invalid := s.Commission(testCode + "9")
 		c, err := s.Commission(testCode)

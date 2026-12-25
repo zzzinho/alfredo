@@ -1,4 +1,3 @@
-// Package filestore 는 앱의 기록을 데이터 폴더의 JSON 파일과 메모리에 둔다. 앱 하나만 쓸 수 있다.
 package filestore
 
 import (

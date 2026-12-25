@@ -68,8 +68,8 @@ func defaultName(n Node, kind Kind, shared bool) string {
 	return kindNames[kind]
 }
 
-// unusedName 은 base 가 쓰이고 있으면 번호를 붙인다.
-func unusedName(base string, used map[string]bool) string {
+// UnusedName 은 base 가 쓰이고 있으면 번호를 붙인다. used 의 키는 NameKey 다.
+func UnusedName(base string, used map[string]bool) string {
 	name := base
 	for i := 2; used[NameKey(name)]; i++ {
 		name = fmt.Sprintf("%s %d", base, i)

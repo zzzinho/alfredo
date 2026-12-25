@@ -212,7 +212,7 @@ func buildDevices(nodes map[uint64]Node, names map[DeviceID]string, connected bo
 			d := e.device(connected)
 			d.Name = names[d.ID]
 			if d.Name == "" {
-				d.Name = unusedName(defaultName(n, d.Kind, len(endpoints) > 1), used)
+				d.Name = UnusedName(defaultName(n, d.Kind, len(endpoints) > 1), used)
 				used[NameKey(d.Name)] = true
 				if e.described() {
 					added[d.ID] = d.Name

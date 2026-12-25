@@ -91,8 +91,8 @@ export function devicesScreen() {
       const devices = store.allDevices().sort(byKindThenName);
       const loading = store.getLink() === 'connecting';
       const lines = loading ? ['불러오는 중'] : summarize(devices.map((device) => ({ device, state: store.viewState(device) })));
-      // 컨트롤러에 한 번도 붙지 못했으면 기기가 없는 것이 아니라 모르는 것이다.
-      const unknown = !devices.length && !store.getController().connected;
+      // 서버나 컨트롤러에 한 번도 붙지 못했으면 기기가 없는 것이 아니라 모르는 것이다.
+      const unknown = !devices.length && (store.getLink() === 'lost' || !store.getController().connected);
       const next = unknown ? ['기기를 불러올 수 없음'] : lines.length ? lines : ['기기'];
       if (summary.innerText !== next.join('\n')) summary.replaceChildren(...next.map((line) => h('span', {}, line)));
 

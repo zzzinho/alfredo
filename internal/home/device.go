@@ -63,6 +63,13 @@ func (e endpoint) deviceID() DeviceID {
 	return DeviceID(fmt.Sprintf("%d-%d", e.node.ID, e.id))
 }
 
+// node 는 ID 의 노드 번호다. 모양이 다르면 0 이다.
+func (id DeviceID) node() uint64 {
+	number, _, _ := strings.Cut(string(id), "-")
+	node, _ := strconv.ParseUint(number, 10, 64)
+	return node
+}
+
 // value 는 attribute 가 없거나 null 이거나 다른 형식이면 nil 이다.
 func value[T any](n Node, endpoint uint16, cluster, attribute uint32) *T {
 	var v *T
@@ -119,6 +126,14 @@ func deviceEndpoints(n Node) []endpoint {
 		return []endpoint{slices.MinFunc(all, byNumber)}
 	}
 	return []endpoint{{node: n, id: 1}}
+}
+
+// lacksDevice 는 다 읽은 노드에 그 기기가 없는지다. endpoint 목록(PartsList)을 아직 읽지 않은 노드로는 모른다.
+func lacksDevice(n Node, id DeviceID) bool {
+	parts := value[[]uint16](n, 0, clusterDescriptor, 3)
+	return parts != nil &&
+		!slices.ContainsFunc(*parts, func(ep uint16) bool { return endpoint{node: n, id: ep}.deviceID() == id }) &&
+		!slices.ContainsFunc(deviceEndpoints(n), func(e endpoint) bool { return e.deviceID() == id })
 }
 
 // device 는 이름을 뺀 기기다.

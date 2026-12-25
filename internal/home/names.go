@@ -23,6 +23,9 @@ var kindNames = map[Kind]string{
 // deviceIDShape 에 맞는 이름은 쓰지 않는다. Find 가 ID 도 받으므로 나중에 그 ID 의 기기가 생기면 겹친다.
 var deviceIDShape = regexp.MustCompile(`^\d+-\d+$`)
 
+// maxName 은 이름의 글자 수다. 기기가 알려 주는 이름은 길이를 믿을 수 없고, 저장소의 색인에는 긴 값이 들어가지 않는다.
+const maxName = 100
+
 // cleanName 은 눈에 보이지 않는 이름이면 빈 문자열을 준다.
 func cleanName(name string) string {
 	name = strings.Map(func(r rune) rune {
@@ -41,8 +44,8 @@ func cleanName(name string) string {
 	return norm.NFC.String(strings.TrimSpace(name))
 }
 
-// nameKey 가 같으면 같은 이름이다.
-func nameKey(name string) string {
+// NameKey 가 같으면 같은 이름이다.
+func NameKey(name string) string {
 	return norm.NFC.String(strings.ToLower(strings.Join(strings.Fields(cleanName(name)), "")))
 }
 
@@ -54,10 +57,13 @@ func defaultName(n Node, kind Kind, shared bool) string {
 			continue
 		}
 		name := cleanName(*v)
+		if r := []rune(name); len(r) > maxName {
+			name = cleanName(string(r[:maxName]))
+		}
 		if name == "" {
 			continue
 		}
-		if deviceIDShape.MatchString(nameKey(name)) {
+		if deviceIDShape.MatchString(NameKey(name)) {
 			return kindNames[kind] + " " + name
 		}
 		if shared {
@@ -68,10 +74,10 @@ func defaultName(n Node, kind Kind, shared bool) string {
 	return kindNames[kind]
 }
 
-// unusedName 은 base 가 쓰이고 있으면 번호를 붙인다.
-func unusedName(base string, used map[string]bool) string {
+// UnusedName 은 base 가 쓰이고 있으면 번호를 붙인다. used 의 키는 NameKey 다.
+func UnusedName(base string, used map[string]bool) string {
 	name := base
-	for i := 2; used[nameKey(name)]; i++ {
+	for i := 2; used[NameKey(name)]; i++ {
 		name = fmt.Sprintf("%s %d", base, i)
 	}
 	return name

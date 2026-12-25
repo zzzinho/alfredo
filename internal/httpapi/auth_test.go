@@ -1,7 +1,9 @@
-package httpapi
+package httpapi_test
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"log/slog"
 	"maps"
@@ -14,6 +16,9 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/zzzinho/alfredo/internal/filestore"
+	"github.com/zzzinho/alfredo/internal/httpapi"
 )
 
 func TestAccess(t *testing.T) {
@@ -34,6 +39,7 @@ func TestAccess(t *testing.T) {
 		allowed []caller
 	}{
 		"GET /healthz":                   {"/healthz", ``, 200, anyone},
+		"GET /readyz":                    {"/readyz", ``, 200, anyone},
 		"POST /api/login":                {"/api/login", `{"password":"` + testPassword + `"}`, 200, anyone},
 		"POST /api/logout":               {"/api/logout", ``, 200, webUI},
 		"GET /api/devices":               {"/api/devices", ``, 200, webUI},
@@ -50,10 +56,7 @@ func TestAccess(t *testing.T) {
 		"GET /api/integrations/state":    {"/api/integrations/state?device=1-1", ``, 200, tool},
 	}
 
-	var registered []string
-	for _, rt := range (&server{}).routes() {
-		registered = append(registered, rt.pattern)
-	}
+	registered := httpapi.RoutePatterns()
 	slices.Sort(registered)
 	if listed := slices.Sorted(maps.Keys(tests)); !slices.Equal(listed, registered) {
 		t.Fatalf("표와 등록된 경로가 다르다\n표: %q\n등록: %q", listed, registered)
@@ -84,17 +87,28 @@ func TestAccess(t *testing.T) {
 	}
 }
 
-func TestNewRejectsEmptyPassword(t *testing.T) {
-	if _, err := New(Config{Home: newFakeHome(), TokensPath: filepath.Join(t.TempDir(), "t.json")}); err == nil {
-		t.Error("비밀번호 없이 서버가 만들어졌다")
+func TestNewRejectsMissingSecrets(t *testing.T) {
+	tests := []struct {
+		name string
+		cfg  httpapi.Config
+	}{
+		{"비밀번호가 없으면 거부한다", httpapi.Config{}},
+		{"공개 주소가 있는데 서명 키가 없으면 거부한다", httpapi.Config{Password: testPassword, PublicURL: testPublicURL}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if _, err := httpapi.New(tt.cfg); err == nil {
+				t.Error("서버가 만들어졌다")
+			}
+		})
 	}
 }
 
 func TestLoginCookie(t *testing.T) {
 	for name, secure := range map[string]bool{"HTTP 에서는 Secure 가 없다": false, "SecureCookie 면 Secure 를 붙인다": true} {
 		t.Run(name, func(t *testing.T) {
-			h, err := New(Config{Home: newFakeHome(), Password: testPassword, SecureCookie: secure,
-				TokensPath: filepath.Join(t.TempDir(), "t.json")})
+			h, err := httpapi.New(httpapi.Config{Home: newFakeHome(), Password: testPassword, SecureCookie: secure,
+				Sessions: filestore.NewSessions()})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -122,7 +136,6 @@ func TestSessionLifetime(t *testing.T) {
 				h := newHandler(t, newFakeHome())
 				cookie := login(t, h)
 				tt.act(h, cookie)
-				synctest.Wait() // 같은 순간에 울리는 만료 타이머까지 처리한다
 				if w := do(h, "GET", "/api/devices", "", cookie); w.Code != tt.want {
 					t.Errorf("상태 코드 = %d, 원하는 값 = %d", w.Code, tt.want)
 				}
@@ -239,6 +252,11 @@ func TestTokenLifecycle(t *testing.T) {
 	}
 }
 
+func sha256Hex(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:])
+}
+
 func TestSecretsStayOutOfLogs(t *testing.T) {
 	var logs bytes.Buffer
 	old := slog.Default()
@@ -265,7 +283,7 @@ func TestSecretsStayOutOfLogs(t *testing.T) {
 	if !strings.Contains(logs.String(), "dial failed for ***") {
 		t.Errorf("실패 원인이 로그에 없다: %s", &logs)
 	}
-	for _, secret := range []string{testPassword, "wrong-password", code, raw, hashToken(raw), "wrong-token", hashToken("wrong-token"), strings.TrimPrefix(cookie, "Cookie: alfredo_session=")} {
+	for _, secret := range []string{testPassword, "wrong-password", code, raw, sha256Hex(raw), "wrong-token", sha256Hex("wrong-token"), strings.TrimPrefix(cookie, "Cookie: alfredo_session=")} {
 		if strings.Contains(logs.String(), secret) {
 			t.Errorf("로그에 %q 가 남았다", secret)
 		}

@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"crypto/ecdsa"
 	"encoding/json"
 	"errors"
 	"io"
@@ -16,11 +17,13 @@ type Config struct {
 	Home         Home
 	Static       fs.FS // 웹 UI 정적 파일
 	Password     string
-	TokensPath   string
-	SecureCookie bool // HTTPS 로만 접속할 때 켠다
+	Tokens       Tokens
+	Sessions     Sessions
+	StoreReady   func() bool // 저장소에 한 번이라도 닿았는가. nil 이면 기다리지 않는다
+	SecureCookie bool        // HTTPS 로만 접속할 때 켠다
 
-	PublicURL      string // 외부 도구가 인터넷에서 쓰는 주소. 비우면 토큰에 서명하지 않는다
-	SigningKeyPath string // PublicURL 이 있을 때만 쓴다
+	PublicURL  string            // 외부 도구가 인터넷에서 쓰는 주소. 비우면 토큰에 서명하지 않는다
+	SigningKey *ecdsa.PrivateKey // P-256. PublicURL 이 있으면 꼭 있어야 한다
 }
 
 type server struct {
@@ -29,14 +32,16 @@ type server struct {
 	secureCookie bool
 	mux          *http.ServeMux
 	logins       *loginGate
-	sessions     *sessionStore
-	tokens       *tokenStore
+	sessions     Sessions
+	tokens       Tokens
 	signer       *tokenSigner // 공개 주소가 없으면 nil
+	ready        readiness
 
 	loginFailures *repeatLog
 	tokenFailures *repeatLog
 	tokenLimited  *repeatLog
 	reads         *repeatLog
+	storeFailures *repeatLog
 }
 
 // New 는 docs/API.md 의 모든 경로와 정적 파일을 처리하는 핸들러를 만든다.
@@ -44,19 +49,16 @@ func New(cfg Config) (http.Handler, error) {
 	if cfg.Password == "" {
 		return nil, errors.New("httpapi: 웹 UI 비밀번호가 비어 있습니다")
 	}
-	tokens, err := openTokenStore(cfg.TokensPath)
-	if err != nil {
-		return nil, err
-	}
 	var signer *tokenSigner
 	if cfg.PublicURL != "" {
 		host, err := parsePublicURL(cfg.PublicURL)
 		if err != nil {
 			return nil, err
 		}
-		if signer, err = newTokenSigner(host, cfg.SigningKeyPath); err != nil {
-			return nil, err
+		if cfg.SigningKey == nil {
+			return nil, errors.New("httpapi: 공개 주소가 있는데 서명 키가 없습니다")
 		}
+		signer = newTokenSigner(host, cfg.SigningKey)
 	}
 	s := &server{
 		home:         cfg.Home,
@@ -64,14 +66,16 @@ func New(cfg Config) (http.Handler, error) {
 		secureCookie: cfg.SecureCookie,
 		mux:          http.NewServeMux(),
 		logins:       newLoginGate(cfg.Password),
-		sessions:     newSessionStore(),
-		tokens:       tokens,
+		sessions:     cfg.Sessions,
+		tokens:       cfg.Tokens,
 		signer:       signer,
+		ready:        readiness{storeReady: cfg.StoreReady, started: time.Now()},
 
 		loginFailures: newRepeatLog(slog.LevelWarn, "웹 로그인 실패", failureEvery),
 		tokenFailures: newRepeatLog(slog.LevelWarn, "외부 도구 인증 실패", failureEvery),
 		tokenLimited:  newRepeatLog(slog.LevelWarn, "외부 도구 요청 제한", failureEvery),
 		reads:         newRepeatLog(slog.LevelInfo, "외부 도구 조회", readEvery),
+		storeFailures: newRepeatLog(slog.LevelError, "저장소 연결 실패", failureEvery),
 	}
 	for _, rt := range s.routes() {
 		s.mux.HandleFunc(rt.pattern, s.handle(rt))
@@ -81,7 +85,7 @@ func New(cfg Config) (http.Handler, error) {
 
 	csrf := http.NewCrossOriginProtection()
 	csrf.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		writeError(w, r, &apiError{http.StatusForbidden, "다른 사이트에서 보낸 요청은 받지 않습니다"})
+		s.writeError(w, r, &apiError{http.StatusForbidden, "다른 사이트에서 보낸 요청은 받지 않습니다"})
 	}))
 	protected := csrf.Handler(s.mux)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -108,6 +112,7 @@ type route struct {
 func (s *server) routes() []route {
 	return []route{
 		{"GET /healthz", public, s.healthz},
+		{"GET /readyz", public, s.readyz},
 		{"POST /api/login", public, s.login},
 
 		{"POST /api/logout", webOnly, s.logout},
@@ -134,7 +139,7 @@ func (s *server) handle(rt route) http.HandlerFunc {
 			err = rt.handler(w, r)
 		}
 		if err != nil {
-			writeError(w, r, err)
+			s.writeError(w, r, err)
 		}
 	}
 }
@@ -146,13 +151,16 @@ func (s *server) authorize(w http.ResponseWriter, a access, r *http.Request) (*h
 		return r, nil
 	case tokenOnly:
 		raw := requestToken(r)
-		t, wait, ok := s.tokens.authenticate(raw)
+		if raw == "" {
+			s.tokenFailures.add(r, "route", r.Pattern, "reason", "토큰 없음")
+			return r, errBadToken
+		}
+		t, wait, ok, err := s.tokens.Use(r.Context(), raw)
+		if err != nil {
+			return r, err
+		}
 		if !ok {
-			reason := "토큰 틀림"
-			if raw == "" {
-				reason = "토큰 없음"
-			}
-			s.tokenFailures.add(r, "route", r.Pattern, "reason", reason)
+			s.tokenFailures.add(r, "route", r.Pattern, "reason", "토큰 틀림")
 			return r, errBadToken
 		}
 		r = withToken(r, t)
@@ -162,10 +170,7 @@ func (s *server) authorize(w http.ResponseWriter, a access, r *http.Request) (*h
 		}
 		return r, nil
 	default:
-		if s.session(r) == nil {
-			return r, errNotLoggedIn
-		}
-		return r, nil
+		return r, s.requireLogin(r)
 	}
 }
 
@@ -184,23 +189,23 @@ func (s *server) unknownAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(allowed) > 0 {
 		w.Header().Set("Allow", strings.Join(allowed, ", "))
-		writeError(w, r, errMethodNotAllowed)
+		s.writeError(w, r, errMethodNotAllowed)
 		return
 	}
-	writeError(w, r, &apiError{http.StatusNotFound, "없는 API 경로입니다"})
+	s.writeError(w, r, &apiError{http.StatusNotFound, "없는 API 경로입니다"})
 }
 
 func (s *server) serveStatic(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
-		writeError(w, r, errMethodNotAllowed)
+		s.writeError(w, r, errMethodNotAllowed)
 		return
 	}
 	name := strings.TrimPrefix(path.Clean(r.URL.Path), "/")
 	if name != "" {
 		// 폴더도 404 로 답해 FileServer 의 파일 목록을 막는다.
 		if info, err := fs.Stat(s.static, name); err != nil || info.IsDir() {
-			writeError(w, r, &apiError{http.StatusNotFound, "없는 페이지입니다"})
+			s.writeError(w, r, &apiError{http.StatusNotFound, "없는 페이지입니다"})
 			return
 		}
 	}

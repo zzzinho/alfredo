@@ -1,3 +1,7 @@
+{{- $db := .Values.database }}
+{{- $signingKey := and $db.secretName .Values.publicUrl }}
+{{- if not (regexMatch "^[0-9]+$" (toString .Values.replicas)) }}{{ fail "replicas must be a whole number, 0 or more" }}{{ end }}
+{{- if and (not $db.secretName) (gt (int .Values.replicas) 1) }}{{ fail "replicas must be 0 or 1 when database.secretName is empty: only one app can use the data files. Set database.secretName to store state in Postgres and run more" }}{{ end -}}
 # 웹 화면과 외부 도구용 API. 뚫려도 집 네트워크와 노드에 닿지 않게 파드 네트워크에 둔다
 apiVersion: apps/v1
 kind: Deployment
@@ -6,10 +10,19 @@ metadata:
   labels:
     app.kubernetes.io/name: alfredo-app
 spec:
-  replicas: 1
+  replicas: {{ .Values.replicas }}
+  {{- if $db.secretName }}
+  # 새 앱이 준비된 뒤 옛 앱을 끝낸다
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  {{- else }}
   # 데이터 파일을 쓰는 앱은 하나여야 한다
   strategy:
     type: Recreate
+  {{- end }}
   selector:
     matchLabels:
       # 컨트롤러 Deployment 의 selector(alfredo)와 겹치지 않아야 한다
@@ -39,6 +52,19 @@ spec:
         runAsGroup: 1000
         seccompProfile:
           type: RuntimeDefault
+        {{- if $signingKey }}
+        # Secret 파일의 주인은 root 다. 그룹으로 읽게 해야 서명 키를 앱 사용자에게만 열 수 있다
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        {{- end }}
+      {{- if $db.secretName }}
+      # preStop 10초와 앱이 끝나는 데 쓰는 5초를 더한 것보다 길어야 한다
+      terminationGracePeriodSeconds: 30
+      {{- with $db.hostAliases }}
+      hostAliases:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- end }}
       containers:
         - name: alfredo
           image: {{ required "image must be set" .Values.image | quote }}
@@ -48,8 +74,25 @@ spec:
               value: ":8090"
             - name: ALFREDO_MATTER_URL
               value: unix:///run/matter/matter.sock
+            {{- if $db.secretName }}
+            - name: ALFREDO_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $db.secretName | quote }}
+                  key: ALFREDO_DATABASE_URL
+            - name: ALFREDO_STORE_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: alfredo-secret
+                  key: ALFREDO_STORE_KEY
+            {{- else }}
             - name: ALFREDO_DATA_DIR
               value: /data
+            {{- end }}
+            {{- if $signingKey }}
+            - name: ALFREDO_SIGNING_KEY_FILE
+              value: /etc/alfredo/signing/signing-key.json
+            {{- end }}
             - name: ALFREDO_SECURE_COOKIE
               value: "true"
             {{- with .Values.publicUrl }}
@@ -65,10 +108,20 @@ spec:
           ports:
             - name: http
               containerPort: 8090
+          {{- if $db.secretName }}
+          # Gateway 와 Service 가 이 파드로 새 요청을 보내지 않을 때까지 기다린다. 이미지에 셸이 없어 exec 는 쓸 수 없다
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 10
+          # /readyz 는 Postgres 와 컨트롤러에 한 번 닿고 저장된 이름을 읽은 뒤부터 200 이다. 접속 정보가 틀린 새 앱이 옛 앱을 밀어내지 못한다
+          # /healthz 는 둘 다 보지 않는다. 보면 Postgres 장애가 앱 재시작으로 번진다
+          {{- else }}
           # /healthz 는 컨트롤러 연결을 보지 않는다. 컨트롤러가 끊겨도 Alfredo 는 재시작하지 않고 다시 붙는다
+          {{- end }}
           readinessProbe:
             httpGet:
-              path: /healthz
+              path: {{ if $db.secretName }}/readyz{{ else }}/healthz{{ end }}
               port: http
             periodSeconds: 10
           livenessProbe:
@@ -88,16 +141,46 @@ spec:
             capabilities:
               drop: ["ALL"]
           volumeMounts:
+            {{- if $db.secretName }}
+            - name: postgres-ca
+              mountPath: /etc/alfredo/postgres
+              readOnly: true
+            {{- else }}
             - name: data
               mountPath: /data
+            {{- end }}
+            {{- if $signingKey }}
+            - name: signing-key
+              mountPath: /etc/alfredo/signing
+              readOnly: true
+            {{- end }}
             - name: socket
               mountPath: /run/matter
               # 접속에는 쓰기 권한이 필요 없다. 앱이 소켓을 지우거나 바꿔치기하지 못하게 한다
               readOnly: true
       volumes:
+        {{- if $db.secretName }}
+        - name: postgres-ca
+          secret:
+            secretName: {{ $db.secretName | quote }}
+            # 접속 주소는 파일로 두지 않는다
+            items:
+              - key: ca.crt
+                path: ca.crt
+        {{- else }}
         - name: data
           persistentVolumeClaim:
             claimName: alfredo-data
+        {{- end }}
+        {{- if $signingKey }}
+        - name: signing-key
+          secret:
+            secretName: alfredo-secret
+            defaultMode: 0440
+            items:
+              - key: signing-key.json
+                path: signing-key.json
+        {{- end }}
         - name: socket
           persistentVolumeClaim:
             claimName: alfredo-socket

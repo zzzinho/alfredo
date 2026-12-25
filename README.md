@@ -134,12 +134,16 @@ curl http://127.0.0.1:8090/api/integrations/command \
 | `ALFREDO_PASSWORD` | 없음 (필수) | 웹 화면의 비밀번호 |
 | `ALFREDO_ADDR` | `127.0.0.1:8090` | 여는 주소. 다른 기기에서 접속하려면 `0.0.0.0:8090` |
 | `ALFREDO_MATTER_URL` | `ws://127.0.0.1:5580/ws` | Matter 컨트롤러의 주소. 실제 기기에는 `unix:///절대/경로.sock` 사용 |
-| `ALFREDO_DATA_DIR` | `data` | 기기 이름과 토큰의 해시, 등록에 쓴 페어링 코드의 해시, 토큰 서명 키를 저장하는 폴더 |
+| `ALFREDO_DATA_DIR` | `data` | Postgres를 쓰지 않을 때 기기 이름과 토큰의 해시, 등록에 쓴 페어링 코드의 해시, 토큰 서명 키를 저장하는 폴더 |
 | `ALFREDO_SECURE_COOKIE` | `false` | HTTPS로만 접속하면 `true` |
 | `ALFREDO_PUBLIC_URL` | 없음 | 외부 도구가 인터넷에서 쓰는 주소. 예: `https://alfredo-api.example.com`. 포트와 경로 없이 입력. [게이트웨이 설정](docs/kubernetes.md#외부-도구-api만-인터넷에-열기) 필요 |
+| `ALFREDO_DATABASE_URL` | 없음 | 상태를 저장할 Postgres의 주소. 비우면 `ALFREDO_DATA_DIR`에 저장. 다른 컴퓨터의 Postgres에는 `sslmode=verify-full` 필요 |
+| `ALFREDO_STORE_KEY` | 없음 | Postgres를 쓰면 필수. `alfredo keygen store`가 출력하는 값 |
+| `ALFREDO_SIGNING_KEY_FILE` | 없음 | Postgres와 `ALFREDO_PUBLIC_URL`을 함께 쓰면 필수. `alfredo keygen signing`의 출력을 저장한 파일의 경로 |
 
 - `0.0.0.0`으로 열면 같은 네트워크의 누구나 로그인 화면에 접근 가능. HTTP는 암호화되지 않으므로 믿을 수 있는 집 네트워크나 VPN 안에서만 사용
-- 서버 재시작 시 웹 로그인 다시 필요. 토큰과 기기 이름은 유지
+- 서버를 다시 시작해도 토큰과 기기 이름은 유지. 웹 로그인은 Postgres를 쓸 때만 유지되고, 아니면 다시 로그인 필요
+- Postgres는 앱을 여러 개 띄울 때 필요. 준비 방법은 [쿠버네티스 문서](docs/kubernetes.md#postgres로-앱-여러-개-띄우기) 참고
 
 ## 쿠버네티스에 배포하기
 

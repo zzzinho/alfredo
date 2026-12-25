@@ -19,6 +19,7 @@ const (
 
 	pingEvery       = 15 * time.Second
 	sseWriteTimeout = 30 * time.Second // pingEvery 보다 길어야 한다
+	sessionGrace    = time.Minute      // 로그인을 확인하지 못한 채 SSE 를 열어 두는 시간
 )
 
 func (s *server) listDevices(w http.ResponseWriter, _ *http.Request) error {
@@ -45,7 +46,7 @@ func (s *server) renameDevice(w http.ResponseWriter, r *http.Request) error {
 	if err := readJSON(w, r, &body); err != nil {
 		return err
 	}
-	d, err := s.home.Rename(home.DeviceID(r.PathValue("id")), body.Name)
+	d, err := s.home.Rename(r.Context(), home.DeviceID(r.PathValue("id")), body.Name)
 	if err != nil {
 		return err
 	}
@@ -91,9 +92,25 @@ func (s *server) startCommission(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (s *server) events(w http.ResponseWriter, r *http.Request) error {
-	sess := s.session(r)
-	if sess == nil {
-		return errNotLoggedIn
+	// 채널을 먼저 받아야 확인하는 사이의 로그아웃을 놓치지 않는다.
+	changed := s.sessions.Changed()
+	if err := s.requireLogin(r); err != nil {
+		return err
+	}
+	unchecked := time.NewTimer(sessionGrace)
+	defer unchecked.Stop()
+	stillLoggedIn := func() bool {
+		changed = s.sessions.Changed()
+		err := s.requireLogin(r)
+		if err == nil {
+			unchecked.Reset(sessionGrace)
+			return true
+		}
+		if err == errNotLoggedIn {
+			return false
+		}
+		s.logFailure(r, statusOf(err), err)
+		return true // 계속 실패하면 unchecked 가 끝낸다
 	}
 	snap, events, cancel := s.home.Subscribe()
 	defer cancel()
@@ -123,9 +140,17 @@ func (s *server) events(w http.ResponseWriter, r *http.Request) error {
 		select {
 		case <-r.Context().Done():
 			return nil
-		case <-sess.ctx.Done():
+		case <-unchecked.C:
 			return nil
+		case <-changed:
+			if !stillLoggedIn() {
+				return nil
+			}
+			continue
 		case <-ping.C:
+			if !stillLoggedIn() {
+				return nil
+			}
 			text = ": ping\n\n"
 		case e, ok := <-events:
 			if !ok {

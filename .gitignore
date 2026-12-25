@@ -2,5 +2,8 @@
 .audit/
 /bin/
 /data/
+alfredo-keys/
+store-key
+signing-key.json
 node_modules/
 .vscode/

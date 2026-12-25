@@ -114,7 +114,7 @@ spec:
             preStop:
               sleep:
                 seconds: 10
-          # /readyz 는 Postgres 와 컨트롤러에 한 번 닿은 뒤부터 200 이다. 접속 정보가 틀린 새 앱이 옛 앱을 밀어내지 못한다
+          # /readyz 는 Postgres 와 컨트롤러에 한 번 닿고 저장된 이름을 읽은 뒤부터 200 이다. 접속 정보가 틀린 새 앱이 옛 앱을 밀어내지 못한다
           # /healthz 는 둘 다 보지 않는다. 보면 Postgres 장애가 앱 재시작으로 번진다
           {{- else }}
           # /healthz 는 컨트롤러 연결을 보지 않는다. 컨트롤러가 끊겨도 Alfredo 는 재시작하지 않고 다시 붙는다

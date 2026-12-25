@@ -24,13 +24,22 @@
 
 ## 확인
 
-CI가 `main`의 push와 모든 PR에서 실행하는 검사. 마지막 검사에는 [Node.js](https://nodejs.org/) 필요.
+CI가 `main`의 push와 모든 PR에서 실행하는 검사. 마지막 두 검사에는 [Node.js](https://nodejs.org/)와 [Helm](https://helm.sh/docs/intro/install/) 필요.
 
 ```bash
 gofmt -l .    # 출력이 없어야 통과
 go vet ./...
 go test -race ./...
 for file in web/static/*.js; do node --input-type=module --check < "$file"; done
+scripts/check-chart.sh
+```
+
+Postgres 저장소의 시험은 `ALFREDO_TEST_DATABASE_URL`이 없으면 건너뜀. CI에서는 항상 실행. 시험마다 데이터베이스를 따로 만들고 지우므로 시험 전용 서버의 관리자 계정 필요.
+
+```bash
+docker run -d --rm --name alfredo-test-pg -e POSTGRES_PASSWORD=test -p 127.0.0.1:55432:5432 postgres:16
+ALFREDO_TEST_DATABASE_URL=postgres://postgres:test@127.0.0.1:55432/postgres go test -race ./internal/pgstore/
+docker stop alfredo-test-pg
 ```
 
 컨트롤러까지 이어서 시험하는 `TestLive`는 CI에서 실행하지 않음. [가상 기기를 모두](README.md#조명-도어락-온도조절기-더하기) 새로 띄우고 등록하지 않은 상태에서 실행. 시험 중에 컨테이너를 내렸다가 다시 올리고, 가상 기기의 등록 상태도 변경.
@@ -67,13 +76,22 @@ You need [Go](https://go.dev/dl/) 1.27.5 or later. The [README](README.en.md#try
 
 ## Checks
 
-CI runs these checks on every pull request and every push to `main`. The last one needs [Node.js](https://nodejs.org/).
+CI runs these checks on every pull request and every push to `main`. The last two need [Node.js](https://nodejs.org/) and [Helm](https://helm.sh/docs/intro/install/).
 
 ```bash
 gofmt -l .    # passes if it prints nothing
 go vet ./...
 go test -race ./...
 for file in web/static/*.js; do node --input-type=module --check < "$file"; done
+scripts/check-chart.sh
+```
+
+The tests for the Postgres store are skipped unless you set `ALFREDO_TEST_DATABASE_URL`. CI always runs them. Each test creates and drops its own database, so use an administrator account on a server that is only for tests.
+
+```bash
+docker run -d --rm --name alfredo-test-pg -e POSTGRES_PASSWORD=test -p 127.0.0.1:55432:5432 postgres:16
+ALFREDO_TEST_DATABASE_URL=postgres://postgres:test@127.0.0.1:55432/postgres go test -race ./internal/pgstore/
+docker stop alfredo-test-pg
 ```
 
 CI does not run `TestLive`, which also tests against the controller. Start [all the virtual devices](README.en.md#add-the-light-door-lock-and-thermostat) fresh and do not pair any of them. The test stops and restarts containers and changes the pairing state of the virtual devices.

@@ -127,7 +127,7 @@ Anyone who can write to this database can bring back a deleted token, or change 
 | `alfredo-postgres` (any name) | `ALFREDO_DATABASE_URL` | The connection address |
 | | `ca.crt` | The CA that verifies the Postgres certificate |
 
-1. Create the store key and the signing key. If the image is for a different platform than this computer, run `go run ./cmd/alfredo` in the repository folder instead of `docker run --rm "$image"`.
+1. Create the store key and the signing key. If the image is for a different platform than this computer, stay in this folder and use `go -C <repository folder> run ./cmd/alfredo` instead of `docker run --rm "$image"`.
 
    ```bash
    image=<registry>/alfredo:<version>
@@ -177,6 +177,7 @@ The app does not start if a key it needs is missing. It reads the Secrets only w
    - `egressTo` uses the format of a NetworkPolicy `to` list. For a Postgres outside the cluster, use its address, such as `- ipBlock: {cidr: 192.0.2.10/32}`.
    - Add `port` if the Postgres pod does not listen on 5432. This port can differ from the port of the Service.
    - Change `dnsTo` if your cluster DNS is not `k8s-app: kube-dns` in `kube-system`. To keep DNS closed, set `dnsTo: []` and put the name and fixed IP address of your Postgres in `hostAliases`.
+   - `egressTo`, `port`, and `dnsTo` also apply to running apps right away. After a wrong change, open connections can keep working, so the mistake may show only when they close later. To move Postgres, allow the old and new addresses together and remove the old one after the deployment finishes.
 2. Check that the deployment finishes. An app becomes `READY` after it connects to Postgres and the controller. It waits for the controller for 30 seconds at most.
 
    ```bash
@@ -184,10 +185,11 @@ The app does not start if a key it needs is missing. It reads the Secrets only w
    kubectl -n alfredo get pods -l app.kubernetes.io/name=alfredo-app
    ```
 
-3. If it does not finish, find the reason in the log. The old apps keep running in the meantime.
+3. If it does not finish, find the reason. A missing Secret or key is in the `Events` of the first command. A wrong value is in the log that the second command prints. The old apps keep running while the connection details or keys are wrong.
 
    ```bash
-   kubectl -n alfredo logs -l app.kubernetes.io/name=alfredo-app --tail=-1 --prefix | grep Postgres
+   kubectl -n alfredo describe pod -l app.kubernetes.io/name=alfredo-app
+   kubectl -n alfredo logs -l app.kubernetes.io/name=alfredo-app --tail=-1 --prefix | grep -v ' INFO '
    ```
 
 4. Create a token in the web UI and [request the device list](integrations.md#세-가지-요청) several times. Then delete the token and check that every request gets 401.
@@ -223,11 +225,12 @@ There is no tool that moves the data for you. Your devices stay paired, because 
 
 The `alfredo-data` volume stays while you use Postgres. When you go back, the names are the ones from before the move, and you create new tokens.
 
-1. Apply `replicas: 0` and wait until every app has stopped, with the same command as above.
-2. Remove `database` from your values, set `replicas: 1`, and apply the chart.
-3. Check in the web UI that the names match the real devices.
-4. If you use `publicUrl`, check that the JWKS in the log matches the one on the gateway. The app uses the signing key on the volume again, not the one in the Secret, so they differ if you replaced the key in the meantime. If you replaced it because it leaked, [replace](#replace-the-signing-key) the key on the volume too.
-5. Create a new token for each tool.
+1. In the web UI, revoke **every** token. Any token you leave works again if you later move back to the same Postgres.
+2. Apply `replicas: 0` and wait until every app has stopped, with the same command as above.
+3. Remove `database` from your values, set `replicas: 1`, and apply the chart.
+4. Check in the web UI that the names match the real devices.
+5. If you use `publicUrl`, check that the JWKS in the log matches the one on the gateway. The app uses the signing key on the volume again, not the one in the Secret, so they differ if you replaced the key in the meantime. If you replaced it because it leaked, [replace](#replace-the-signing-key) the key on the volume too.
+6. Create a new token for each tool.
 
 ## Expose only the external tool API to the internet
 
@@ -357,11 +360,11 @@ If the key has not leaked, you can avoid downtime. Keep both the old and the new
 
 ### With Postgres
 
-- **If Postgres stops, control stops too.** Alfredo cannot check tokens or logins, so external tools and the web UI all [get 503](API.md#저장소에-물어볼-수-없을-때). Wall switches and the device makers' apps keep working. Alfredo reconnects by itself when Postgres is back.
+- **If Postgres stops, control stops too.** Alfredo cannot check tokens or logins, so external tools and the web UI all [get 503](API.md#저장소에-물어볼-수-없을-때). Wall switches and the device makers' apps keep working. Alfredo reconnects by itself when Postgres is back. An app that starts while Postgres is down does not become ready, so if every app restarts, connections fail instead of getting 503.
 - **Restoring an old backup brings deleted tokens back.** Check the token list in the web UI after you restore a backup or fail over to an asynchronous replica. Back up Postgres separately from `alfredo-matter`.
 - **If you lose the store key, you have to create every token again.** With a new `ALFREDO_STORE_KEY`, all earlier tokens and logins stop working. Delete the old tokens that remain in the list and create new ones.
 - **Check the connection limit before you add apps.** The account needs at least `number of apps × 12`. Change it with a command such as `ALTER ROLE alfredo CONNECTION LIMIT 36;`.
-- **The `alfredo-data` volume stays.** Alfredo does not use it, but the chart keeps it so that you can [go back to files](#go-back-to-files).
+- **The `alfredo-data` volume stays.** Alfredo does not use it, but the chart keeps it so that you can [go back to files](#go-back-to-files). If you start with Postgres, no pod uses the volume, so it can stay `Pending`. In that case, `helm` with `--wait` fails.
 
 ## What the log shows
 

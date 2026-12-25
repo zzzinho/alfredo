@@ -127,7 +127,7 @@ ingressFrom:
 | `alfredo-postgres` (이름은 자유) | `ALFREDO_DATABASE_URL` | 접속 주소 |
 | | `ca.crt` | Postgres 인증서를 확인할 CA |
 
-1. 저장 키와 서명 키 생성. 이미지의 플랫폼이 이 컴퓨터와 다르면 `docker run --rm "$image"` 대신 저장소 폴더에서 `go run ./cmd/alfredo` 사용
+1. 저장 키와 서명 키 생성. 이미지의 플랫폼이 이 컴퓨터와 다르면 폴더를 옮기지 말고 `docker run --rm "$image"` 대신 `go -C <저장소 폴더> run ./cmd/alfredo` 사용
 
    ```bash
    image=<레지스트리>/alfredo:<버전>
@@ -177,6 +177,7 @@ ingressFrom:
    - `egressTo`는 NetworkPolicy의 `to` 형식. 클러스터 밖의 Postgres는 `- ipBlock: {cidr: 192.0.2.10/32}`처럼 주소로 지정
    - Postgres 파드가 여는 포트가 5432가 아니면 `port` 추가. Service의 포트와 다를 수 있음
    - 클러스터의 DNS가 `kube-system`의 `k8s-app: kube-dns`가 아니면 `dnsTo` 변경. DNS를 열지 않으려면 `dnsTo: []`로 두고 `hostAliases`에 Postgres의 이름과 고정 IP 지정
+   - `egressTo`, `port`, `dnsTo`는 돌고 있는 앱에도 바로 적용. 틀린 값으로 바꿔도 열린 연결은 유지되다가 나중에 끊긴 뒤에야 드러날 수 있음. Postgres를 옮길 때는 옛 주소와 새 주소를 함께 열어 두고, 배포가 끝난 뒤 옛 주소 제거
 2. 배포가 끝나는지 확인. 앱은 Postgres와 컨트롤러에 연결된 뒤에 준비 완료(`READY`)로 바뀌고, 컨트롤러는 30초까지만 대기
 
    ```bash
@@ -184,10 +185,11 @@ ingressFrom:
    kubectl -n alfredo get pods -l app.kubernetes.io/name=alfredo-app
    ```
 
-3. 끝나지 않으면 로그에서 이유 확인. 그동안 옛 앱은 계속 동작
+3. 끝나지 않으면 이유 확인. Secret이나 키가 없으면 첫 번째 명령의 `Events`에, 값이 틀리면 두 번째 명령의 로그에 표시. 접속 정보나 키가 틀린 동안에도 옛 앱은 계속 동작
 
    ```bash
-   kubectl -n alfredo logs -l app.kubernetes.io/name=alfredo-app --tail=-1 --prefix | grep Postgres
+   kubectl -n alfredo describe pod -l app.kubernetes.io/name=alfredo-app
+   kubectl -n alfredo logs -l app.kubernetes.io/name=alfredo-app --tail=-1 --prefix | grep -v ' INFO '
    ```
 
 4. 웹 화면에서 토큰을 만들어 [기기 목록 요청](integrations.md#세-가지-요청)을 여러 번 보내고, 토큰을 지운 뒤 모두 401인지 확인
@@ -223,11 +225,12 @@ ingressFrom:
 
 `alfredo-data` 볼륨은 Postgres를 쓰는 동안에도 남아 있음. 되돌리면 이름은 옮기기 전의 것으로 돌아가고, 토큰은 다시 발급 필요.
 
-1. `replicas: 0`을 반영하고 앱이 모두 끝날 때까지 대기. 명령은 위와 같음
-2. 값에서 `database`를 지우고 `replicas: 1`로 바꿔 차트 반영
-3. 웹 화면의 이름이 실제 기기와 맞는지 확인
-4. `publicUrl`을 쓰면 로그의 JWKS가 게이트웨이의 것과 같은지 확인. 앱은 Secret이 아니라 볼륨의 서명 키를 다시 사용하므로, 그동안 키를 바꿨다면 다름. 새어 나가서 바꾼 키라면 파일의 키도 [교체](#서명-키-바꾸기)
-5. 토큰을 새로 만들어 도구마다 교체
+1. 웹 화면에서 토큰을 **모두** 폐기. 남겨 두면 나중에 같은 Postgres로 다시 옮겼을 때 옛 토큰이 다시 통과
+2. `replicas: 0`을 반영하고 앱이 모두 끝날 때까지 대기. 명령은 위와 같음
+3. 값에서 `database`를 지우고 `replicas: 1`로 바꿔 차트 반영
+4. 웹 화면의 이름이 실제 기기와 맞는지 확인
+5. `publicUrl`을 쓰면 로그의 JWKS가 게이트웨이의 것과 같은지 확인. 앱은 Secret이 아니라 볼륨의 서명 키를 다시 사용하므로, 그동안 키를 바꿨다면 다름. 새어 나가서 바꾼 키라면 파일의 키도 [교체](#서명-키-바꾸기)
+6. 토큰을 새로 만들어 도구마다 교체
 
 ## 외부 도구 API만 인터넷에 열기
 
@@ -357,11 +360,11 @@ spec:
 
 ### Postgres를 쓸 때
 
-- **Postgres가 멈추면 조작도 중단**: 토큰과 로그인을 확인할 수 없어 외부 도구와 웹 화면 모두 [503 응답](API.md#저장소에-물어볼-수-없을-때). 벽 스위치와 제조사 앱은 계속 동작. Postgres가 돌아오면 저절로 다시 연결
+- **Postgres가 멈추면 조작도 중단**: 토큰과 로그인을 확인할 수 없어 외부 도구와 웹 화면 모두 [503 응답](API.md#저장소에-물어볼-수-없을-때). 벽 스위치와 제조사 앱은 계속 동작. Postgres가 돌아오면 저절로 다시 연결. Postgres가 멈춘 동안 새로 뜬 앱은 준비 완료로 바뀌지 않으므로, 모든 앱이 다시 시작하면 503 대신 접속 실패
 - **옛 백업으로 되돌리면 지운 토큰이 되살아남**: 되돌리거나 비동기 복제본으로 전환한 뒤에는 웹 화면에서 토큰 목록 확인. Postgres의 백업은 `alfredo-matter`와 따로 필요
 - **저장 키를 잃으면 토큰을 모두 다시 발급**: 새 `ALFREDO_STORE_KEY`를 넣으면 전에 만든 토큰과 로그인은 모두 무효. 목록에 남은 옛 토큰은 지우고 새로 생성
 - **앱 수를 늘리기 전에 연결 한도 확인**: 계정의 한도는 `앱 수 × 12` 이상. `ALTER ROLE alfredo CONNECTION LIMIT 36;`처럼 변경
-- **`alfredo-data` 볼륨은 그대로 유지**: 쓰지 않지만 [파일로 되돌릴 때](#파일로-되돌리기) 필요해 차트가 남겨 둠
+- **`alfredo-data` 볼륨은 그대로 유지**: 쓰지 않지만 [파일로 되돌릴 때](#파일로-되돌리기) 필요해 차트가 남겨 둠. 처음부터 Postgres로 설치하면 쓰는 파드가 없어 `Pending`으로 남을 수 있고, 이때 `helm`의 `--wait`는 실패
 
 ## 로그에서 볼 수 있는 것
 

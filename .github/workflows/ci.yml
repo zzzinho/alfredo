@@ -44,3 +44,5 @@ jobs:
             echo "$file"
             node --input-type=module --check < "$file"
           done
+      - name: Helm chart
+        run: scripts/check-chart.sh

@@ -38,6 +38,7 @@ Postgres 저장소의 시험은 `ALFREDO_TEST_DATABASE_URL`이 없으면 건너�
 
 ```bash
 docker run -d --rm --name alfredo-test-pg -e POSTGRES_PASSWORD=test -p 127.0.0.1:55432:5432 postgres:16
+until docker exec alfredo-test-pg pg_isready -q -h 127.0.0.1; do sleep 1; done
 ALFREDO_TEST_DATABASE_URL=postgres://postgres:test@127.0.0.1:55432/postgres go test -race ./internal/pgstore/
 docker stop alfredo-test-pg
 ```
@@ -90,6 +91,7 @@ The tests for the Postgres store are skipped unless you set `ALFREDO_TEST_DATABA
 
 ```bash
 docker run -d --rm --name alfredo-test-pg -e POSTGRES_PASSWORD=test -p 127.0.0.1:55432:5432 postgres:16
+until docker exec alfredo-test-pg pg_isready -q -h 127.0.0.1; do sleep 1; done
 ALFREDO_TEST_DATABASE_URL=postgres://postgres:test@127.0.0.1:55432/postgres go test -race ./internal/pgstore/
 docker stop alfredo-test-pg
 ```

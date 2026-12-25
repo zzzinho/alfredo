@@ -152,7 +152,7 @@ func (s *Service) needsRead() bool {
 	defer s.mu.Unlock()
 	outdated := s.outdated
 	s.outdated = false
-	return outdated || s.fabric != 0 && s.names == nil
+	return outdated || s.unread()
 }
 
 // leaseLeft 는 도는 등록이 있을 때 그 lease 가 지날 때까지 남은 시간이다.

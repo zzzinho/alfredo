@@ -100,34 +100,24 @@ func storedNames(t *testing.T, r home.Registry) nameMap {
 	return stored
 }
 
+var outages = []struct {
+	name string
+	how  func(context.Context) error
+}{
+	{"오류를 준다", refuses},
+	{"답하지 않는다", hangs},
+}
+
 func TestDevicesKeepChangingWhileStoreIsDown(t *testing.T) {
-	first := func(h home.Handler) { h.Connected(testInfo, []home.Node{plugNamed(1, "P")}) }
-	tests := []struct {
-		name string
-		how  func(context.Context) error
-		stop func(*outage, home.Handler, func(context.Context) error) // 1-1 이 보이고 저장소가 멈춘 상태로 만든다
-	}{
-		{"켤 때부터 오류를 준다", refuses, func(o *outage, h home.Handler, how func(context.Context) error) {
-			o.stop(how)
-			first(h)
-		}},
-		{"켤 때부터 답하지 않는다", hangs, func(o *outage, h home.Handler, how func(context.Context) error) {
-			o.stop(how)
-			first(h)
-		}},
-		{"이름을 읽은 뒤에 멈춘다", hangs, func(o *outage, h home.Handler, how func(context.Context) error) {
-			h.Connected(testInfo, nil)
-			synctest.Wait()
-			o.stop(how)
-			h.NodeChanged(plugNamed(1, "P"))
-		}},
-	}
-	for _, tt := range tests {
+	for _, tt := range outages {
 		bubble(t, tt.name, func(t *testing.T) {
 			store := newOutage(t)
 			s, ctrl := launch(t, store)
+			ctrl.handler.Connected(testInfo, nil)
+			synctest.Wait()
 			begin := time.Now()
-			tt.stop(store, ctrl.handler, tt.how)
+			store.stop(tt.how)
+			ctrl.handler.NodeChanged(plugNamed(1, "P"))
 			synctest.Wait()
 
 			ctrl.handler.AttributeChanged(1, "1/6/0", []byte("true"))
@@ -146,6 +136,53 @@ func TestDevicesKeepChangingWhileStoreIsDown(t *testing.T) {
 			time.Sleep(15 * time.Second)
 			if d, err := s.Find(t.Context(), "P"); err != nil || d.ID != "1-1" {
 				t.Errorf("저장소가 돌아왔는데 이름으로 찾지 못한다: %q %v", d.ID, err)
+			}
+		})
+	}
+}
+
+// 저장된 이름을 읽기 전에 임시 이름을 보여 주면, 다른 기기의 이름으로 알고 조작할 수 있다.
+func TestDevicesAppearWithStoredNames(t *testing.T) {
+	for _, tt := range outages {
+		bubble(t, "켤 때부터 저장소가 "+tt.name, func(t *testing.T) {
+			store := newOutage(t)
+			for id, name := range (nameMap{"1-1": "P 2", "2-1": "P"}) {
+				if err := store.Rename(t.Context(), testInfo.FabricID, id, name, ""); err != nil {
+					t.Fatal(err)
+				}
+			}
+			store.stop(tt.how)
+			s, ctrl := launch(t, store)
+			_, events, cancel := s.Subscribe()
+			defer cancel()
+			ctrl.handler.Connected(testInfo, []home.Node{plugNamed(1, "P"), plugNamed(2, "P")})
+			synctest.Wait()
+			begin := time.Now()
+			ctx, stop := context.WithTimeout(t.Context(), time.Second)
+			defer stop()
+			for what, call := range map[string]func() error{
+				"준비":     s.Ready,
+				"ID":     func() error { _, err := s.Find(ctx, "1-1"); return err },
+				"이름":     func() error { _, err := s.Find(ctx, "P"); return err },
+				"조작":     func() error { return s.Execute(ctx, "1-1", home.Command{Action: home.ActionOn}) },
+				"이름 바꾸기": func() error { _, err := s.Rename(ctx, "1-1", "거실"); return err },
+			} {
+				if err := call(); !errors.Is(err, home.ErrStoreDown) {
+					t.Errorf("%s: err=%v, want ErrStoreDown", what, err)
+				}
+			}
+			if !time.Now().Equal(begin) {
+				t.Errorf("답하는 데 %v 걸렸다", time.Since(begin))
+			}
+			time.Sleep(time.Minute)
+			store.resume()
+			time.Sleep(15 * time.Second)
+			if err := s.Ready(); err != nil {
+				t.Errorf("저장소가 돌아온 뒤 err=%v", err)
+			}
+			want := []string{"컨트롤러 연결", "1-1 P 2 켜짐", "2-1 P 켜짐"}
+			if got := drain(events); !slices.Equal(got, want) {
+				t.Errorf("\n got %q\nwant %q", got, want)
 			}
 		})
 	}
@@ -475,28 +512,6 @@ func TestTwoServicesShareNames(t *testing.T) {
 			}
 		})
 	}
-}
-
-// 이름을 늦게 알아도 화면은 이벤트만으로 맞춰진다.
-func TestNameDecidedElsewhereIsAnnounced(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		store := newOutage(t)
-		if err := store.Rename(t.Context(), testInfo.FabricID, "1-1", "거실", ""); err != nil {
-			t.Fatal(err)
-		}
-		s, ctrl := launch(t, store)
-		_, events, cancel := s.Subscribe()
-		defer cancel()
-		store.stop(refuses)
-		ctrl.handler.Connected(testInfo, []home.Node{plugNamed(1, "P")})
-		time.Sleep(time.Second)
-		store.resume()
-		time.Sleep(15 * time.Second)
-		want := []string{"컨트롤러 연결", "1-1 P 켜짐", "1-1 거실 켜짐"}
-		if got := drain(events); !slices.Equal(got, want) {
-			t.Errorf("\n got %q\nwant %q", got, want)
-		}
-	})
 }
 
 func TestTwoServicesShareCommission(t *testing.T) {

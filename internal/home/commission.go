@@ -135,34 +135,25 @@ func retryUntil(deadline time.Time, do func(context.Context) error) {
 
 // preflight 는 등록을 시작해도 되는지 확인하고 코드의 지문을 준다. 최대 connectTimeout + precheckTimeout 만큼 걸린다.
 func (s *Service) preflight(code string) (fingerprint string, err error) {
-	if err := s.awaitController(); err != nil {
+	if err := s.awaitReady(); err != nil {
 		return "", err
 	}
 	if fingerprint, err = s.precheck(code); err != nil {
 		return "", err
 	}
-	if !s.connected() {
-		return "", ErrControllerDown
-	}
-	return fingerprint, nil
+	return fingerprint, s.Ready()
 }
 
-func (s *Service) awaitController() error {
+func (s *Service) awaitReady() error {
 	deadline := time.Now().Add(connectTimeout)
-	for !s.connected() {
-		if !time.Now().Before(deadline) {
-			return ErrControllerDown
+	for {
+		err := s.Ready()
+		if err == nil || !time.Now().Before(deadline) {
+			return err
 		}
 		s.ctrl.Reconnect()
 		time.Sleep(reconnectEvery)
 	}
-	return nil
-}
-
-func (s *Service) connected() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.status.Connected
 }
 
 // precheck 는 기다려도 등록되지 않을 코드를 미리 거부한다. 확인하지 못하면 등록을 막지 않는다.

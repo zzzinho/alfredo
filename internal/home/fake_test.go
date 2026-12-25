@@ -10,6 +10,7 @@ import (
 	"sync"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/zzzinho/alfredo/internal/filestore"
 	"github.com/zzzinho/alfredo/internal/home"
@@ -130,11 +131,14 @@ func launch(t *testing.T, registry home.Registry) (*home.Service, *fakeControlle
 	return s, ctrl
 }
 
-// connected 는 이름이 정해지기를 기다리지 않는다.
+// connected 는 저장된 이름을 읽은 뒤에 돌아온다. 새 기기의 이름이 정해지기는 기다리지 않는다.
 func connected(t *testing.T, nodes ...home.Node) (*home.Service, *fakeController) {
 	t.Helper()
 	s, ctrl := newService(t, t.TempDir())
 	ctrl.handler.Connected(testInfo, nodes)
+	for s.Ready() != nil {
+		time.Sleep(time.Millisecond)
+	}
 	return s, ctrl
 }
 

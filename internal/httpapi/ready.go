@@ -1,9 +1,12 @@
 package httpapi
 
 import (
+	"errors"
 	"net/http"
 	"sync/atomic"
 	"time"
+
+	"github.com/zzzinho/alfredo/internal/home"
 )
 
 // controllerWait 가 지나면 컨트롤러 없이도 준비된 것으로 본다. 컨트롤러가 멈춘 동안에도 배포할 수 있어야 한다.
@@ -19,10 +22,13 @@ type readiness struct {
 
 func (s *server) readyz(w http.ResponseWriter, _ *http.Request) error {
 	if !s.ready.once.Load() {
+		err := s.home.Ready()
 		switch {
 		case s.ready.storeReady != nil && !s.ready.storeReady():
 			return writeJSON(w, http.StatusServiceUnavailable, result{Message: "저장소에 아직 연결되지 않았습니다"})
-		case !s.home.Snapshot().Controller.Connected && time.Since(s.ready.started) < controllerWait:
+		case errors.Is(err, home.ErrStoreDown):
+			return writeJSON(w, http.StatusServiceUnavailable, result{Message: "저장된 기기 이름을 아직 읽지 못했습니다"})
+		case err != nil && time.Since(s.ready.started) < controllerWait:
 			return writeJSON(w, http.StatusServiceUnavailable, result{Message: "Matter 컨트롤러에 아직 연결되지 않았습니다"})
 		}
 		s.ready.once.Store(true)

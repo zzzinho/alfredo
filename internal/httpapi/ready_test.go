@@ -13,18 +13,19 @@ import (
 
 func TestReadyz(t *testing.T) {
 	type step struct {
-		after             time.Duration
-		store, controller bool
-		want              int
+		after                    time.Duration
+		store, controller, names bool
+		want                     int
 	}
 	tests := []struct {
 		name  string
 		steps []step
 	}{
-		{"저장소와 컨트롤러에 모두 닿으면 준비된다", []step{{0, true, true, 200}}},
-		{"컨트롤러를 30초까지만 기다린다", []step{{0, true, false, 503}, {29 * time.Second, true, false, 503}, {time.Second, true, false, 200}}},
-		{"저장소는 끝까지 기다린다", []step{{0, false, true, 503}, {time.Hour, false, true, 503}, {0, true, true, 200}}},
-		{"준비된 뒤에는 둘 다 끊겨도 그대로다", []step{{0, true, true, 200}, {0, false, false, 200}}},
+		{"저장소와 컨트롤러에 모두 닿고 이름을 읽으면 준비된다", []step{{0, true, true, true, 200}}},
+		{"컨트롤러를 30초까지만 기다린다", []step{{0, true, false, true, 503}, {29 * time.Second, true, false, true, 503}, {time.Second, true, false, true, 200}}},
+		{"저장소는 끝까지 기다린다", []step{{0, false, true, true, 503}, {time.Hour, false, true, true, 503}, {0, true, true, true, 200}}},
+		{"저장된 이름은 끝까지 기다린다", []step{{0, true, true, false, 503}, {time.Hour, true, true, false, 503}, {0, true, true, true, 200}}},
+		{"준비된 뒤에는 모두 끊겨도 그대로다", []step{{0, true, true, true, 200}, {0, false, false, false, 200}}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -40,7 +41,7 @@ func TestReadyz(t *testing.T) {
 				}
 				for i, s := range tt.steps {
 					time.Sleep(s.after)
-					store, h.down = s.store, !s.controller
+					store, h.down, h.unread = s.store, !s.controller, !s.names
 					w := httptest.NewRecorder()
 					handler.ServeHTTP(w, httptest.NewRequest("GET", "/readyz", nil))
 					if w.Code != s.want {

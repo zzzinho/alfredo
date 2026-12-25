@@ -37,6 +37,7 @@ var (
 type fakeHome struct {
 	devices  []home.Device
 	down     bool // 컨트롤러가 끊겨 있다
+	unread   bool // 저장된 이름을 읽지 못했다
 	err      error
 	execute  func(ctx context.Context) error // 있으면 Execute 의 결과를 정한다
 	executed []string                        // "<기기 ID> <Command JSON>"
@@ -58,6 +59,16 @@ func (f *fakeHome) Snapshot() home.Snapshot {
 		Devices:     f.devices,
 		Commissions: []home.Commission{},
 	}
+}
+
+func (f *fakeHome) Ready() error {
+	switch {
+	case f.unread:
+		return home.ErrStoreDown
+	case f.down:
+		return home.ErrControllerDown
+	}
+	return nil
 }
 
 func (f *fakeHome) Subscribe() (home.Snapshot, <-chan home.Event, func()) {

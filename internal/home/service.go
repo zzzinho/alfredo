@@ -66,6 +66,19 @@ func (s *Service) Run(ctx context.Context) error {
 	return s.ctrl.Run(ctx, handler{s})
 }
 
+// Ready 는 기기를 보여 주고 조작할 수 없는 이유다. 저장된 이름을 읽지 못했으면 ErrStoreDown, 컨트롤러가 끊겼으면 ErrControllerDown 이다.
+func (s *Service) Ready() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch {
+	case s.unread():
+		return ErrStoreDown
+	case !s.status.Connected:
+		return ErrControllerDown
+	}
+	return nil
+}
+
 func (s *Service) Snapshot() Snapshot {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -94,10 +107,13 @@ func (s *Service) Find(ctx context.Context, nameOrID string) (Device, error) {
 		return s.device(DeviceID(key))
 	}
 	s.mu.Lock()
-	fabric := s.fabric
+	fabric, unread := s.fabric, s.unread()
 	s.mu.Unlock()
 	if key == "" || fabric == 0 {
 		return Device{}, ErrNotFound
+	}
+	if unread {
+		return Device{}, ErrStoreDown
 	}
 	id, err := s.registry.FindName(ctx, fabric, nameOrID)
 	if err != nil {
@@ -162,12 +178,7 @@ func (s *Service) Rename(ctx context.Context, id DeviceID, name string) (Device,
 		s.names[id] = name
 		s.refresh()
 	}
-	d, err := s.device(id)
-	if err != nil {
-		return Device{}, err
-	}
-	d.Name = name // 사본을 아직 읽지 못했을 수 있다
-	return d, nil
+	return s.device(id)
 }
 
 // isGone 은 컨트롤러가 그 기기의 노드가 없다고 하거나, 준 노드에 그 기기가 없을 때만 true 다.
@@ -214,7 +225,13 @@ func (s *Service) RemoveNode(ctx context.Context, node uint64) error {
 
 // 아래 메서드는 mu 를 잡고 부른다.
 
+// unread 는 지금 fabric 의 이름을 한 번도 읽지 못했는지다. 그동안 기기를 내지 않는다. 임시 이름을 다른 기기의 진짜 이름으로 알게 된다.
+func (s *Service) unread() bool { return s.fabric != 0 && s.names == nil }
+
 func (s *Service) device(id DeviceID) (Device, error) {
+	if s.unread() {
+		return Device{}, ErrStoreDown
+	}
 	i := slices.IndexFunc(s.devices, func(d Device) bool { return d.ID == id })
 	if i < 0 {
 		return Device{}, ErrNotFound
@@ -243,10 +260,13 @@ func (s *Service) refresh() {
 	for _, d := range s.devices {
 		old[d.ID] = d
 	}
-	devices, missing := buildDevices(s.nodes, s.names, s.status.Connected)
-	s.devices = devices
+	var missing []unnamed
+	s.devices = nil
+	if !s.unread() {
+		s.devices, missing = buildDevices(s.nodes, s.names, s.status.Connected)
+	}
 	// 끊긴 동안에는 이름을 정하지 않는다. 그사이 지워진 노드의 이름이 남을 수 있다.
-	if s.names != nil && s.status.Connected {
+	if s.status.Connected {
 		for _, u := range missing {
 			s.askName(u.id, u.node, u.base)
 		}

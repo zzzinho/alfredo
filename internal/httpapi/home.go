@@ -10,6 +10,8 @@ import (
 // Home 은 이 패키지가 쓰는 기기 서비스다. 구현은 *home.Service 다.
 type Home interface {
 	Snapshot() home.Snapshot
+	// Ready 는 저장된 이름을 아직 읽지 못했으면 home.ErrStoreDown, 컨트롤러가 끊겼으면 home.ErrControllerDown 이다.
+	Ready() error
 	// Subscribe 는 지금 상태와 그 뒤의 변화를 빠짐없이 준다.
 	// 받는 쪽이 너무 느리면 채널을 닫는다. 그러면 다시 구독해서 처음부터 받는다.
 	Subscribe() (snap home.Snapshot, events <-chan home.Event, cancel func())

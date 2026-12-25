@@ -53,7 +53,11 @@ func (s *server) integrationCommand(w http.ResponseWriter, r *http.Request) (err
 		cmd.Action = a
 	}
 	// 본문을 천천히 보내는 사이에 토큰이 지워졌을 수 있다.
-	if !s.tokens.has(requestTokenInfo(r).ID) {
+	exists, err := s.tokens.Exists(r.Context(), requestTokenInfo(r).ID)
+	if err != nil {
+		return err
+	}
+	if !exists {
 		return errBadToken
 	}
 	d, err = s.findForIntegration(r.Context(), body.Device)

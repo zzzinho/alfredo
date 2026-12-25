@@ -4,6 +4,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"crypto/ecdsa"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -15,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/zzzinho/alfredo/internal/filestore"
 	"github.com/zzzinho/alfredo/internal/home"
 	"github.com/zzzinho/alfredo/internal/httpapi"
 	"github.com/zzzinho/alfredo/internal/matterjs"
@@ -47,15 +49,27 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	tokens, err := filestore.OpenTokens(filepath.Join(dataDir, "tokens.json"))
+	if err != nil {
+		return err
+	}
+	publicURL := os.Getenv("ALFREDO_PUBLIC_URL")
+	var signingKey *ecdsa.PrivateKey
+	if publicURL != "" {
+		if signingKey, err = filestore.OpenSigningKey(filepath.Join(dataDir, "signing-key.json")); err != nil {
+			return err
+		}
+	}
 	handler, err := httpapi.New(httpapi.Config{
 		Home:         svc,
 		Static:       web.Static(),
 		Password:     password,
-		TokensPath:   filepath.Join(dataDir, "tokens.json"),
+		Tokens:       tokens,
+		Sessions:     filestore.NewSessions(),
 		SecureCookie: os.Getenv("ALFREDO_SECURE_COOKIE") == "true",
 
-		PublicURL:      os.Getenv("ALFREDO_PUBLIC_URL"),
-		SigningKeyPath: filepath.Join(dataDir, "signing-key.json"),
+		PublicURL:  publicURL,
+		SigningKey: signingKey,
 	})
 	if err != nil {
 		return err

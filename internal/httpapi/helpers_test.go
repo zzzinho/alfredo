@@ -1,4 +1,4 @@
-package httpapi
+package httpapi_test
 
 import (
 	"context"
@@ -11,7 +11,9 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/zzzinho/alfredo/internal/filestore"
 	"github.com/zzzinho/alfredo/internal/home"
+	"github.com/zzzinho/alfredo/internal/httpapi"
 )
 
 const testPassword = "correct horse battery"
@@ -95,14 +97,23 @@ func (f *fakeHome) Commission(string) (home.Commission, error) {
 	return home.Commission{ID: "c1", Status: home.CommissionRunning}, f.err
 }
 
-func newHandler(t *testing.T, h Home) http.Handler {
+func newHandler(t *testing.T, h httpapi.Home) http.Handler {
 	t.Helper()
 	return newHandlerAt(t, h, filepath.Join(t.TempDir(), "tokens.json"))
 }
 
-func newHandlerAt(t *testing.T, h Home, tokensPath string) http.Handler {
+func newHandlerAt(t *testing.T, h httpapi.Home, tokensPath string) http.Handler {
 	t.Helper()
-	handler, err := New(Config{
+	tokens, err := filestore.OpenTokens(tokensPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return newHandlerWith(t, h, tokens, filestore.NewSessions())
+}
+
+func newHandlerWith(t *testing.T, h httpapi.Home, tokens httpapi.Tokens, sessions httpapi.Sessions) http.Handler {
+	t.Helper()
+	handler, err := httpapi.New(httpapi.Config{
 		Home: h,
 		Static: fstest.MapFS{
 			"index.html":       {Data: []byte("<!doctype html><title>Alfredo</title>")},
@@ -110,8 +121,9 @@ func newHandlerAt(t *testing.T, h Home, tokensPath string) http.Handler {
 			"alfredo.shortcut": {Data: []byte("AEA1")},
 			"font.woff2":       {Data: []byte("wOF2")},
 		},
-		Password:   testPassword,
-		TokensPath: tokensPath,
+		Password: testPassword,
+		Tokens:   tokens,
+		Sessions: sessions,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -121,7 +133,11 @@ func newHandlerAt(t *testing.T, h Home, tokensPath string) http.Handler {
 
 // do 는 "키: 값" 헤더를 붙여 요청 하나를 처리한다.
 func do(h http.Handler, method, target, body string, headers ...string) *httptest.ResponseRecorder {
-	r := httptest.NewRequest(method, target, strings.NewReader(body))
+	return doContext(context.Background(), h, method, target, body, headers...)
+}
+
+func doContext(ctx context.Context, h http.Handler, method, target, body string, headers ...string) *httptest.ResponseRecorder {
+	r := httptest.NewRequestWithContext(ctx, method, target, strings.NewReader(body))
 	for _, line := range headers {
 		k, v, _ := strings.Cut(line, ": ")
 		r.Header.Set(k, v)

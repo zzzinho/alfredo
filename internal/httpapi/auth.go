@@ -21,56 +21,35 @@ const (
 	loginForgetAfter  = 10 * time.Minute
 )
 
-// newSecret 은 32바이트 난수를 URL 에 안전한 글자로 돌려준다.
-func newSecret() string {
+// NewSecret 은 32바이트 난수를 URL 에 안전한 글자로 돌려준다.
+func NewSecret() string {
 	b := make([]byte, 32)
 	rand.Read(b) // 실패하면 돌아오지 않고 프로그램을 끝낸다
 	return base64.RawURLEncoding.EncodeToString(b)
 }
 
-// sessionStore 는 세션을 context 로 갖는다. 로그아웃과 만료가 모두 취소라서 열린 SSE 가 같은 신호로 끝난다.
-type sessionStore struct {
-	mu   sync.Mutex
-	byID map[[sha256.Size]byte]session
-}
-
-type session struct {
-	ctx context.Context
-	end context.CancelFunc
-}
-
-func newSessionStore() *sessionStore {
-	return &sessionStore{byID: map[[sha256.Size]byte]session{}}
-}
-
-func (s *sessionStore) create() (id string) {
-	id = newSecret()
-	key := sha256.Sum256([]byte(id))
-	ctx, cancel := context.WithTimeout(context.Background(), SessionTTL)
-	s.mu.Lock()
-	s.byID[key] = session{ctx, cancel}
-	s.mu.Unlock()
-	context.AfterFunc(ctx, func() {
-		s.mu.Lock()
-		delete(s.byID, key)
-		s.mu.Unlock()
-	})
-	return id
-}
-
-// session 은 요청의 살아 있는 세션이다. 없으면 nil 이다.
-func (s *server) session(r *http.Request) *session {
+// sessionID 는 쿠키에 담긴 세션이다. 없으면 빈 문자열이다.
+func sessionID(r *http.Request) string {
 	c, err := r.Cookie(sessionCookie)
 	if err != nil {
-		return nil
+		return ""
 	}
-	s.sessions.mu.Lock()
-	defer s.sessions.mu.Unlock()
-	sess, ok := s.sessions.byID[sha256.Sum256([]byte(c.Value))]
-	if !ok || sess.ctx.Err() != nil {
-		return nil
+	return c.Value
+}
+
+func (s *server) requireLogin(r *http.Request) error {
+	id := sessionID(r)
+	if id == "" {
+		return errNotLoggedIn
 	}
-	return &sess
+	alive, err := s.sessions.Alive(r.Context(), id)
+	if err != nil {
+		return err
+	}
+	if !alive {
+		return errNotLoggedIn
+	}
+	return nil
 }
 
 // loginGate 는 비밀번호를 확인하고, 실패가 이어지는 주소를 늦춘다.
@@ -145,14 +124,19 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) error {
 		s.loginFailures.add(r, "reason", "비밀번호 틀림")
 		return &apiError{http.StatusUnauthorized, "비밀번호가 올바르지 않습니다"}
 	}
+	id, err := s.sessions.Create(r.Context())
+	if err != nil {
+		return err
+	}
 	logEvent(r, "웹 로그인 성공")
-	s.setSessionCookie(w, s.sessions.create(), int(SessionTTL/time.Second))
+	s.setSessionCookie(w, id, int(SessionTTL/time.Second))
 	return writeOK(w)
 }
 
 func (s *server) logout(w http.ResponseWriter, r *http.Request) error {
-	if sess := s.session(r); sess != nil {
-		sess.end()
+	// 응답을 기다리지 않고 떠나도 로그아웃은 끝까지 한다.
+	if err := s.sessions.End(context.WithoutCancel(r.Context()), sessionID(r)); err != nil {
+		return err
 	}
 	s.setSessionCookie(w, "", -1)
 	return writeOK(w)

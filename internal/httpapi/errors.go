@@ -42,6 +42,7 @@ var homeErrors = []struct {
 	{home.ErrRejected, http.StatusBadGateway},
 	{home.ErrOffline, http.StatusServiceUnavailable},
 	{home.ErrControllerDown, http.StatusServiceUnavailable},
+	{home.ErrStoreDown, http.StatusServiceUnavailable},
 	{home.ErrTimeout, http.StatusGatewayTimeout},
 }
 
@@ -63,16 +64,27 @@ func describeError(err error) (status int, message string) {
 	return http.StatusInternalServerError, "서버에서 문제가 생겼습니다. 잠시 뒤 다시 시도해 주세요"
 }
 
-func writeError(w http.ResponseWriter, r *http.Request, err error) {
+func (s *server) writeError(w http.ResponseWriter, r *http.Request, err error) {
 	status, message := describeError(err)
-	if status >= 500 && r.Context().Err() == nil {
-		slog.Error("요청 실패", "method", r.Method, "path", r.URL.Path, "status", status, "err", err)
+	if status >= 500 {
+		s.logFailure(r, status, err)
 	}
 	if strings.HasPrefix(r.URL.Path, "/api/integrations/") {
 		writeSentence(w, r, status, message)
 		return
 	}
 	writeJSON(w, status, result{Message: message})
+}
+
+// logFailure 는 저장소가 멈춘 동안의 실패를 묶는다. 이때는 모든 요청이 같은 이유로 실패한다.
+func (s *server) logFailure(r *http.Request, status int, err error) {
+	switch {
+	case r.Context().Err() != nil: // 요청한 쪽이 떠났다
+	case errors.Is(err, home.ErrStoreDown):
+		s.storeFailures.addDetail(append([]any{"err", err}, from(r)...), "route", r.Pattern)
+	default:
+		slog.Error("요청 실패", "method", r.Method, "path", r.URL.Path, "status", status, "err", err)
+	}
 }
 
 // result 는 오류와 외부 도구 응답의 모양이다.

@@ -1,10 +1,13 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -56,6 +59,35 @@ func TestServerLimits(t *testing.T) {
 					t.Errorf("상태 줄 = %q, 원하는 값 = %q", got, tt.want)
 				}
 			})
+		})
+	}
+}
+
+func TestSigningKeyIsMadeOnlyForPublicURL(t *testing.T) {
+	tests := []struct {
+		name, publicURL string
+		made            bool
+	}{
+		{"공개 주소가 없으면 만들지 않는다", "", false},
+		{"공개 주소가 있으면 데이터 폴더에 만든다", "https://alfredo-api.example.com", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv("ALFREDO_ADDR", "127.0.0.1:0")
+			t.Setenv("ALFREDO_MATTER_URL", "ws://127.0.0.1:1/ws")
+			t.Setenv("ALFREDO_DATA_DIR", dir)
+			t.Setenv("ALFREDO_PASSWORD", "test")
+			t.Setenv("ALFREDO_PUBLIC_URL", tt.publicURL)
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel() // 시작하자마자 끝낸다
+			if err := run(ctx); err != nil {
+				t.Fatal(err)
+			}
+			_, err := os.Stat(filepath.Join(dir, "signing-key.json"))
+			if made := err == nil; made != tt.made {
+				t.Errorf("서명 키 파일이 있음 = %v, 원하는 값 = %v", made, tt.made)
+			}
 		})
 	}
 }

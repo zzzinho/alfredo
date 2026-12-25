@@ -23,6 +23,9 @@ var kindNames = map[Kind]string{
 // deviceIDShape 에 맞는 이름은 쓰지 않는다. Find 가 ID 도 받으므로 나중에 그 ID 의 기기가 생기면 겹친다.
 var deviceIDShape = regexp.MustCompile(`^\d+-\d+$`)
 
+// maxName 은 이름의 글자 수다. 기기가 알려 주는 이름은 길이를 믿을 수 없고, 저장소의 색인에는 긴 값이 들어가지 않는다.
+const maxName = 100
+
 // cleanName 은 눈에 보이지 않는 이름이면 빈 문자열을 준다.
 func cleanName(name string) string {
 	name = strings.Map(func(r rune) rune {
@@ -54,6 +57,9 @@ func defaultName(n Node, kind Kind, shared bool) string {
 			continue
 		}
 		name := cleanName(*v)
+		if r := []rune(name); len(r) > maxName {
+			name = cleanName(string(r[:maxName]))
+		}
 		if name == "" {
 			continue
 		}

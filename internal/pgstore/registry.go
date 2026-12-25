@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strconv"
 	"time"
 
@@ -63,10 +62,7 @@ func (r *registry) NameDevice(ctx context.Context, fabric uint64, id home.Device
 			for _, n := range names {
 				used[home.NameKey(n)] = true
 			}
-			name = base
-			for i := 2; used[home.NameKey(name)]; i++ {
-				name = fmt.Sprintf("%s %d", base, i)
-			}
+			name = home.UnusedName(base, used)
 			// 0행이면 그 사이 누가 이 기기의 이름을 정했거나 이 이름을 썼다. 다시 읽으면 어느 쪽인지 안다.
 			res, err := r.db.ExecContext(ctx, `WITH named AS (INSERT INTO names VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING RETURNING 1)
 				SELECT pg_notify($5, $6) FROM named`, number(fabric), id, name, home.NameKey(name), channel, registryChanged)

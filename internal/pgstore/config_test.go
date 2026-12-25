@@ -4,9 +4,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func TestNewRefusesUnsafeConfig(t *testing.T) {
@@ -84,7 +87,10 @@ func TestEnvironmentCannotRedirect(t *testing.T) {
 	if c.TLSConfig == nil || c.TLSConfig.InsecureSkipVerify || c.TLSConfig.ServerName != "db.test" || c.TLSConfig.RootCAs != nil {
 		t.Errorf("인증서를 끝까지 확인하지 않는다: %+v", c.TLSConfig)
 	}
-	if c.ValidateConnect != nil || c.RuntimeParams["options"] != "" || c.RuntimeParams["default_transaction_isolation"] != "read committed" {
+	if reflect.ValueOf(c.ValidateConnect).Pointer() != reflect.ValueOf(pgconn.ValidateConnectTargetSessionAttrsReadWrite).Pointer() {
+		t.Error("환경 변수가 복제본을 거르는 검사를 바꿨다")
+	}
+	if c.RuntimeParams["options"] != "" || c.RuntimeParams["default_transaction_isolation"] != "read committed" {
 		t.Errorf("환경 변수가 세션 설정을 바꿨다: %v", c.RuntimeParams)
 	}
 }

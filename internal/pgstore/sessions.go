@@ -15,9 +15,13 @@ type sessions struct {
 
 func (s *sessions) Create(ctx context.Context) (string, error) {
 	id := rand.Text()
-	return id, s.exec(ctx, `WITH expired AS (DELETE FROM sessions WHERE expires_at <= clock_timestamp())
+	err := s.exec(ctx, `WITH expired AS (DELETE FROM sessions WHERE expires_at <= clock_timestamp())
 		INSERT INTO sessions VALUES ($1, clock_timestamp() + make_interval(secs => $2))`,
 		s.key.mac(id), httpapi.SessionTTL.Seconds())
+	if err != nil {
+		return "", err
+	}
+	return id, nil
 }
 
 func (s *sessions) Alive(ctx context.Context, id string) (alive bool, err error) {

@@ -78,7 +78,8 @@ func parseURL(raw string) (map[string]string, error) {
 		"user": u.User.Username(), "password": password, "passfile": "", "connect_timeout": "0",
 		"sslmode": "", "sslrootcert": "", "sslcert": "", "sslkey": "", "sslpassword": "",
 		"sslcertmode": "allow", "sslsni": "1", "sslnegotiation": "postgres",
-		"target_session_attrs": "any", "channel_binding": "prefer", "require_auth": "",
+		// 읽기 전용인 복제본에 붙으면 그 연결을 풀에 두고 계속 실패한다.
+		"target_session_attrs": "read-write", "channel_binding": "prefer", "require_auth": "",
 		"min_protocol_version": "", "max_protocol_version": "",
 	}
 	query, err := url.ParseQuery(u.RawQuery)

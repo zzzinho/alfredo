@@ -6,6 +6,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"testing/synctest"
 
@@ -31,6 +32,8 @@ func TestDefaultNames(t *testing.T) {
 			nameMap{"1-1": "P 2", "2-1": "P", "3-1": "P 3"}},
 		{"다른 기기의 ID 는 이름이 되지 않는다", []home.Node{plugNamed(1, "2-1"), plugNamed(2, "P")},
 			nameMap{"1-1": "플러그 2-1", "2-1": "P"}},
+		{"기기가 알려 준 긴 이름은 100자에서 자른다", []home.Node{plugNamed(1, strings.Repeat("가", 5000))},
+			nameMap{"1-1": strings.Repeat("가", 100)}},
 	}
 	for _, tt := range tests {
 		bubble(t, tt.name, func(t *testing.T) {
@@ -53,6 +56,7 @@ func TestRename(t *testing.T) {
 		{"자기 이름은 다시 쓸 수 있다", "p2", nameMap{"1-1": "P", "2-1": "p2"}},
 		{"풀어쓴 한글은 합쳐서 저장한다", nfdLiving, nameMap{"1-1": "P", "2-1": "거실"}},
 		{"제어 문자와 폭 없는 공백은 없앤다", "\u200b거\x07실\n등", nameMap{"1-1": "P", "2-1": "거실 등"}},
+		{"100자까지 쓸 수 있다", strings.Repeat("가", 100), nameMap{"1-1": "P", "2-1": strings.Repeat("가", 100)}},
 		{"합친 이모지는 그대로 둔다", "👩\u200d🍳 등", nameMap{"1-1": "P", "2-1": "👩\u200d🍳 등"}},
 	}
 	for _, tt := range tests {
@@ -94,6 +98,7 @@ func TestRenameRefuses(t *testing.T) {
 	}{
 		{"빈 이름", "2-1", " \t", home.ErrInvalid},
 		{"보이지 않는 문자뿐인 이름", "2-1", "\u200b\x07\u200d", home.ErrInvalid},
+		{"100자를 넘는 이름", "2-1", strings.Repeat("가", 101), home.ErrInvalid},
 		{"없는 기기", "9-1", "거실", home.ErrNotFound},
 		{"대소문자와 공백만 다른 남의 이름", "2-1", "caf\u00e9LAMP", home.ErrNameTaken},
 		{"정규화만 다른 남의 이름", "2-1", "Cafe\u0301 Lamp", home.ErrNameTaken},

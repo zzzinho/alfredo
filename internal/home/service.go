@@ -12,6 +12,7 @@ import (
 	"slices"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 // subscriberBuffer 는 접속이 끊길 때처럼 모든 기기가 한꺼번에 바뀌어도 넘치지 않을 크기다.
@@ -117,6 +118,9 @@ func (s *Service) Rename(ctx context.Context, id DeviceID, name string) (Device,
 	name = cleanName(name)
 	if name == "" {
 		return Device{}, fmt.Errorf("%w. 이름을 입력해 주세요", ErrInvalid)
+	}
+	if utf8.RuneCountInString(name) > maxName {
+		return Device{}, fmt.Errorf("%w. 이름은 %d자까지 쓸 수 있습니다", ErrInvalid, maxName)
 	}
 	s.mu.Lock()
 	fabric := s.fabric

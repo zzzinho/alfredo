@@ -91,6 +91,28 @@ func TestOutage(t *testing.T) {
 	}
 }
 
+// 주 서버가 바뀌는 사이 읽기 전용인 서버에 붙은 연결을 계속 쓰면, 바뀐 뒤에도 낫지 않는다.
+func TestReadOnlyServerIsNotKept(t *testing.T) {
+	dsn, admin := database(t)
+	s := open(t, quick(dsn))
+	raw := createToken(t, s, "t")
+	name := query[string](t, admin, `SELECT current_database()`)
+	restart := func(setting string) {
+		exec(t, admin, "ALTER DATABASE "+name+" "+setting)
+		exec(t, admin, `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = current_database() AND application_name LIKE 'alfredo%'`)
+	}
+	use := func() error { _, _, _, err := s.Tokens().Use(t.Context(), raw); return err }
+
+	restart("SET default_transaction_read_only = on")
+	for range 10 { // 풀의 연결이 모두 새로 붙을 만큼
+		if err := use(); !errors.Is(err, home.ErrStoreDown) {
+			t.Fatalf("읽기 전용일 때 err = %v", err)
+		}
+	}
+	exec(t, admin, "ALTER DATABASE "+name+" RESET default_transaction_read_only")
+	eventually(t, "쓰기가 나음", func() bool { return use() == nil })
+}
+
 // 앱이 실패로 답한 일이 나중에 이루어지면 안 된다. 연결이 끊기면 취소도 Postgres 에 닿지 않는다.
 func TestAbandonedStatementDoesNotRunLate(t *testing.T) {
 	dsn, admin := database(t)

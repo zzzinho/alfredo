@@ -220,7 +220,7 @@ func TestCommissionWaitsForController(t *testing.T) {
 		want  error
 	}{
 		{"다시 접속하면 등록을 이어 간다", 4 * time.Second, 4 * time.Second, nil},
-		{"10초 안에 접속하지 못하면 포기한다", 0, 10 * time.Second, home.ErrControllerDown},
+		{"9초 안에 접속하지 못하면 포기한다", 0, 9 * time.Second, home.ErrControllerDown},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -244,6 +244,41 @@ func TestCommissionWaitsForController(t *testing.T) {
 					t.Errorf("기기 %d개", got)
 				}
 			})
+		})
+	}
+}
+
+// slowStore 는 저장소를 기다리는 한도(1.5초)를 거의 다 쓰고 답한다.
+type slowStore struct{ home.Registry }
+
+func (s slowStore) ReserveCommission(ctx context.Context, id string, lease time.Duration) error {
+	time.Sleep(1499 * time.Millisecond)
+	return s.Registry.ReserveCommission(ctx, id, lease)
+}
+
+func (s slowStore) SaveCommission(ctx context.Context, c home.Commission) error {
+	time.Sleep(1499 * time.Millisecond)
+	return s.Registry.SaveCommission(ctx, c)
+}
+
+// 웹 UI 는 20초 뒤에 포기한다. 그 뒤에 시작한 등록은 사용자가 실패한 것으로 안다.
+func TestCommissionAnswersBeforeWebGivesUp(t *testing.T) {
+	const web, loginCheck = 20 * time.Second, 1500 * time.Millisecond
+	for _, after := range []time.Duration{8 * time.Second, 9 * time.Second, 10 * time.Second, 11 * time.Second} {
+		bubble(t, fmt.Sprintf("컨트롤러가 %v 뒤에 돌아오고 모든 단계가 느리다", after), func(t *testing.T) {
+			s, ctrl := launch(t, slowStore{newOutage(t)})
+			ctrl.parse = func(ctx context.Context) (home.PairingCode, error) {
+				<-ctx.Done()
+				return home.PairingCode{}, ctx.Err()
+			}
+			ctrl.commission = func(context.Context, string) (home.Node, error) { return plugNamed(5, "P"), nil }
+			begin := time.Now()
+			time.AfterFunc(after, func() { ctrl.handler.Connected(testInfo, nil) })
+			_, err := s.Commission(testCode)
+			if took := time.Since(begin); took >= web-loginCheck {
+				t.Errorf("%v 걸렸다, err=%v", took, err)
+			}
+			time.Sleep(time.Minute)
 		})
 	}
 }

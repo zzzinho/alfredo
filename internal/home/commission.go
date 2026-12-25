@@ -19,8 +19,8 @@ const (
 	// commissionLease 안에 확인과 등록이 모두 끝나야 한다.
 	commissionLease = 4 * time.Minute
 
-	// 웹 UI 는 요청을 20초까지 기다린다. 둘과 자리 잡기, 시작 기록(storeTimeout 씩)을 더해 그보다 짧아야 한다.
-	connectTimeout  = 10 * time.Second
+	// 웹 UI 는 요청을 20초까지 기다린다. 둘에 로그인 확인, 자리 잡기, 시작 기록(storeTimeout 씩)을 더해 19.5초다.
+	connectTimeout  = 9 * time.Second
 	precheckTimeout = 6 * time.Second
 
 	reconnectEvery = 500 * time.Millisecond

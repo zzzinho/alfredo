@@ -381,6 +381,7 @@ Run `kubectl -n alfredo logs deploy/alfredo-app`. Each app writes its own log, s
 | `기기 등록 시작`, `기기 삭제` | Pairing started, or a device was removed | Every time |
 | `저장소 연결 실패` | Alfredo could not reach Postgres and answered 503 | The first failure at once, then one line with a count every minute for each path |
 | `Postgres 에 연결했습니다`, `Postgres 에 연결할 수 없습니다…` | Alfredo connected to Postgres, or could not. `reason` says why | Each time it connects, and each time the reason changes |
+| `이름과 등록 기록을 저장소와 맞추지 못함…` | Alfredo could not read or save names and pairing records. It retries by itself | Every failure. One or two right after an app starts are normal |
 
 - Tokens appear only by name (`token`) and ID (`token_id`). Token values, passwords, and pairing codes are never written.
 - In a grouped line, `repeated` is the number of requests since the previous line, `within` is the period, and the addresses are from the last request.

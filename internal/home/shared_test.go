@@ -351,6 +351,59 @@ func TestLateReplyDoesNotUndoRename(t *testing.T) {
 	}
 }
 
+// lateRename 은 이름을 바로 바꾸고 답만 늦게, reply 로 돌려주는 저장소다.
+type lateRename struct {
+	home.Registry
+	reply error
+}
+
+func (r *lateRename) Rename(ctx context.Context, fabric uint64, id home.DeviceID, name string, evict home.DeviceID) error {
+	if err := r.Registry.Rename(ctx, fabric, id, name, evict); err != nil {
+		return err
+	}
+	time.Sleep(time.Second)
+	return r.reply
+}
+
+func TestLateRenameReplyDoesNotHideNewerNames(t *testing.T) {
+	tests := []struct {
+		name  string
+		reply error
+	}{
+		{"늦게 온 성공", nil},
+		{"늦게 온 실패", home.ErrStoreDown},
+	}
+	for _, tt := range tests {
+		bubble(t, tt.name, func(t *testing.T) {
+			store := newOutage(t)
+			a, ctrlA := launch(t, &lateRename{deaf{store}, tt.reply})
+			b, ctrlB := launch(t, store)
+			for _, c := range []*fakeController{ctrlA, ctrlB} {
+				c.handler.Connected(testInfo, []home.Node{plugNamed(1, "P"), plugNamed(2, "Q")})
+				synctest.Wait()
+			}
+			late := make(chan error)
+			go func() { _, err := a.Rename(t.Context(), "1-1", "거실"); late <- err }()
+			synctest.Wait()
+			want := nameMap{"1-1": "침실", "2-1": "거실"}
+			for _, id := range []home.DeviceID{"1-1", "2-1"} {
+				if _, err := b.Rename(t.Context(), id, want[id]); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := <-late; !errors.Is(err, tt.reply) {
+				t.Errorf("err=%v, want %v", err, tt.reply)
+			}
+			synctest.Wait()
+			for who, s := range map[string]*home.Service{"답이 늦은 쪽": a, "나중에 바꾼 쪽": b} {
+				if got := names(s); !maps.Equal(got, want) {
+					t.Errorf("%s: got %v, want %v", who, got, want)
+				}
+			}
+		})
+	}
+}
+
 // deaf 는 알림이 오지 않는 저장소다.
 type deaf struct{ home.Registry }
 

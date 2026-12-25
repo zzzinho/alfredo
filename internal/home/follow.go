@@ -30,7 +30,7 @@ func (s *Service) follow(ctx context.Context) {
 	var changed <-chan struct{}
 	stale, delay := true, minRetry
 	for {
-		if s.fabricUnread() {
+		if s.needsRead() {
 			stale = true
 		}
 		if stale {
@@ -146,10 +146,13 @@ func (s *Service) adopt(fabric uint64, edits int, names map[DeviceID]string, com
 	return true
 }
 
-func (s *Service) fabricUnread() bool {
+// needsRead 는 알림이 없어도 다시 읽어야 하는지다. 읽기에 실패하면 follow 가 기억한다.
+func (s *Service) needsRead() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.fabric != 0 && s.names == nil
+	outdated := s.outdated
+	s.outdated = false
+	return outdated || s.fabric != 0 && s.names == nil
 }
 
 // leaseLeft 는 도는 등록이 있을 때 그 lease 가 지날 때까지 남은 시간이다.

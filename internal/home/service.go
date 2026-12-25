@@ -38,6 +38,7 @@ type Service struct {
 	names       map[DeviceID]string // 지금 fabric 의 이름. 아직 읽지 못했으면 nil
 	commissions []Commission        // 오래된 것부터
 	edits       int                 // 이 앱이 사본을 고친 횟수
+	outdated    bool                // 사본이 옛것일 수 있어 follow 가 다시 읽어야 한다
 
 	chores []chore
 	naming map[DeviceID]*byte // chores 에서 이름을 기다리는 기기
@@ -141,6 +142,9 @@ func (s *Service) Rename(ctx context.Context, id DeviceID, name string) (Device,
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// 답이 늦었으면 그사이 다른 앱이 바꾼 이름을 아래에서 옛 이름으로 덮고, 실패했다는 답만으로는 바뀌지 않았는지 모른다.
+	s.outdated = true
+	s.wakeUp()
 	if s.fabric == fabric && s.removed[id.node()] {
 		s.forgetNode(fabric, id.node()) // 지우기가 먼저 끝났으면 방금 쓴 이름이 남는다
 	}

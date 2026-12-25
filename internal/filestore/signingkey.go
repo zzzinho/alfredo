@@ -5,6 +5,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -21,17 +22,35 @@ func OpenSigningKey(path string) (*ecdsa.PrivateKey, error) {
 	if key != nil || err != nil {
 		return key, err
 	}
-	if key, err = ecdsa.GenerateKey(elliptic.P256(), rand.Reader); err != nil {
-		return nil, fmt.Errorf("filestore: 서명 키: %w", err)
-	}
-	der, err := x509.MarshalPKCS8PrivateKey(key)
+	key, f, err := newSigningKey()
 	if err != nil {
-		return nil, fmt.Errorf("filestore: 서명 키: %w", err)
+		return nil, err
 	}
-	if err := jsonfile.Save(path, signingKeyFile{der}); err != nil {
+	if err := jsonfile.Save(path, f); err != nil {
 		return nil, fmt.Errorf("filestore: 서명 키: %w", err)
 	}
 	return key, nil
+}
+
+// NewSigningKeyFile 은 새 키를 담은 파일의 내용이다.
+func NewSigningKeyFile() ([]byte, error) {
+	_, f, err := newSigningKey()
+	if err != nil {
+		return nil, err
+	}
+	return json.MarshalIndent(f, "", "  ")
+}
+
+func newSigningKey() (*ecdsa.PrivateKey, signingKeyFile, error) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, signingKeyFile{}, fmt.Errorf("filestore: 서명 키: %w", err)
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		return nil, signingKeyFile{}, fmt.Errorf("filestore: 서명 키: %w", err)
+	}
+	return key, signingKeyFile{der}, nil
 }
 
 // ReadSigningKey 는 파일이 없으면 실패한다. 앱이 여러 개일 때 저마다 키를 만들면 서로의 토큰이 게이트웨이에서 막힌다.

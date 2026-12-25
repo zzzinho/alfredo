@@ -39,6 +39,7 @@ func TestAccess(t *testing.T) {
 		allowed []caller
 	}{
 		"GET /healthz":                   {"/healthz", ``, 200, anyone},
+		"GET /readyz":                    {"/readyz", ``, 200, anyone},
 		"POST /api/login":                {"/api/login", `{"password":"` + testPassword + `"}`, 200, anyone},
 		"POST /api/logout":               {"/api/logout", ``, 200, webUI},
 		"GET /api/devices":               {"/api/devices", ``, 200, webUI},

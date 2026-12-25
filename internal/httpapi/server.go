@@ -19,7 +19,8 @@ type Config struct {
 	Password     string
 	Tokens       Tokens
 	Sessions     Sessions
-	SecureCookie bool // HTTPS 로만 접속할 때 켠다
+	StoreReady   func() bool // 저장소에 한 번이라도 닿았는가. nil 이면 기다리지 않는다
+	SecureCookie bool        // HTTPS 로만 접속할 때 켠다
 
 	PublicURL  string            // 외부 도구가 인터넷에서 쓰는 주소. 비우면 토큰에 서명하지 않는다
 	SigningKey *ecdsa.PrivateKey // P-256. PublicURL 이 있으면 꼭 있어야 한다
@@ -34,6 +35,7 @@ type server struct {
 	sessions     Sessions
 	tokens       Tokens
 	signer       *tokenSigner // 공개 주소가 없으면 nil
+	ready        readiness
 
 	loginFailures *repeatLog
 	tokenFailures *repeatLog
@@ -67,6 +69,7 @@ func New(cfg Config) (http.Handler, error) {
 		sessions:     cfg.Sessions,
 		tokens:       cfg.Tokens,
 		signer:       signer,
+		ready:        readiness{storeReady: cfg.StoreReady, started: time.Now()},
 
 		loginFailures: newRepeatLog(slog.LevelWarn, "웹 로그인 실패", failureEvery),
 		tokenFailures: newRepeatLog(slog.LevelWarn, "외부 도구 인증 실패", failureEvery),
@@ -109,6 +112,7 @@ type route struct {
 func (s *server) routes() []route {
 	return []route{
 		{"GET /healthz", public, s.healthz},
+		{"GET /readyz", public, s.readyz},
 		{"POST /api/login", public, s.login},
 
 		{"POST /api/logout", webOnly, s.logout},

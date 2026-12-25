@@ -95,6 +95,7 @@ func (s *Store) Run(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
+		s.dropIdle()
 		if r := reason(err); r != failure {
 			s.log.Warn("Postgres 에 연결할 수 없습니다. 연결될 때까지 다시 시도합니다", "reason", r)
 			failure = r
@@ -105,6 +106,13 @@ func (s *Store) Run(ctx context.Context) {
 		case <-time.After(s.retry):
 		}
 	}
+}
+
+// dropIdle 은 풀의 쉬는 연결을 버린다. 알림 연결이 죽었으면 이들도 소식 없이 죽었을 수 있고,
+// 두면 요청마다 하나씩 걸려 제한 시간 뒤에 실패한다.
+func (s *Store) dropIdle() {
+	s.db.SetMaxIdleConns(0)
+	s.db.SetMaxIdleConns(maxConns)
 }
 
 func (s *Store) listen(ctx context.Context, connected func()) error {

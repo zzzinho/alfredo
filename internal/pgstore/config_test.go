@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -92,6 +93,29 @@ func TestEnvironmentCannotRedirect(t *testing.T) {
 	}
 	if c.RuntimeParams["options"] != "" || c.RuntimeParams["default_transaction_isolation"] != "read committed" {
 		t.Errorf("환경 변수가 세션 설정을 바꿨다: %v", c.RuntimeParams)
+	}
+}
+
+// 갑자기 꺼진 컴퓨터의 앱은 연결을 닫지 못한다. Postgres 가 스스로 알아채야 연결 수가 차지 않는다.
+func TestPostgresNoticesVanishedApps(t *testing.T) {
+	url := os.Getenv("ALFREDO_TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("ALFREDO_TEST_DATABASE_URL 이 없다")
+	}
+	c, err := Config{URL: url}.withDefaults().connConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := pgx.ConnectConfig(t.Context(), c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(t.Context())
+	var got string
+	err = conn.QueryRow(t.Context(), `SELECT concat_ws(' ', current_setting('tcp_keepalives_idle'),
+		current_setting('tcp_keepalives_interval'), current_setting('tcp_keepalives_count'))`).Scan(&got)
+	if want := "60 10 3"; err != nil || got != want {
+		t.Errorf("연결 확인 = %q %v, 원하는 값 = %q", got, err, want)
 	}
 }
 

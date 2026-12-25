@@ -91,6 +91,23 @@ func TestOutage(t *testing.T) {
 	}
 }
 
+// 서버가 다른 곳에서 다시 뜨면 옛 연결은 끊겼다는 소식 없이 죽는다. 풀에 두면 요청이 하나씩 걸려 실패한다.
+func TestSilentlyDeadConnectionsAreNotReused(t *testing.T) {
+	dsn, _ := database(t)
+	relay, through := newRelay(t, dsn)
+	s := open(t, quick(through))
+	raw := createToken(t, s, "t")
+	callAll(t, s, func(string, error) {}) // 풀의 연결을 모두 연다
+	changed := s.Sessions().Changed()
+	relay.killSilently()
+	eventually(t, "알림 연결이 나음", rang(changed))
+	for i := range 6 {
+		if _, _, ok, err := s.Tokens().Use(t.Context(), raw); !ok || err != nil {
+			t.Errorf("나은 뒤 %d번째 요청: ok = %v, err = %v", i+1, ok, err)
+		}
+	}
+}
+
 // 주 서버가 바뀌는 사이 읽기 전용인 서버에 붙은 연결을 계속 쓰면, 바뀐 뒤에도 낫지 않는다.
 func TestReadOnlyServerIsNotKept(t *testing.T) {
 	dsn, admin := database(t)

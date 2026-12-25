@@ -62,6 +62,10 @@ func (c Config) connConfig() (*pgx.ConnConfig, error) {
 		// 앱이 포기한 문장이 뒤늦게 실행되거나, 사라진 앱이 잠금을 계속 쥐지 않게 한다.
 		"statement_timeout":                   strconv.FormatInt(c.Timeout.Milliseconds(), 10),
 		"idle_in_transaction_session_timeout": "5000",
+		// 갑자기 꺼진 컴퓨터의 연결이 Postgres 에 두 시간 넘게 남아 연결 수를 채우지 않게 한다. 유닉스 소켓에서는 무시된다.
+		"tcp_keepalives_idle":     "60",
+		"tcp_keepalives_interval": "10",
+		"tcp_keepalives_count":    "3",
 	}
 	return cc, nil
 }

@@ -193,8 +193,14 @@ type relay struct {
 
 	mu      sync.Mutex
 	ln      net.Listener
-	conns   []net.Conn
+	conns   []*wire
 	swallow bool
+}
+
+// wire 는 앱이 연 연결 하나다.
+type wire struct {
+	in, out net.Conn
+	dead    bool // 끊겼지만 어느 쪽에도 알려지지 않았다
 }
 
 func newRelay(t *testing.T, dsn string) (r *relay, through string) {
@@ -226,16 +232,17 @@ func (r *relay) accept() {
 				in.Close()
 				continue
 			}
+			w := &wire{in: in, out: out}
 			r.mu.Lock()
-			r.conns = append(r.conns, in, out)
+			r.conns = append(r.conns, w)
 			r.mu.Unlock()
-			go r.pipe(in, out)
-			go r.pipe(out, in)
+			go r.pipe(w, in, out)
+			go r.pipe(w, out, in)
 		}
 	}()
 }
 
-func (r *relay) pipe(dst, src net.Conn) {
+func (r *relay) pipe(w *wire, dst, src net.Conn) {
 	defer dst.Close()
 	buf := make([]byte, 32<<10)
 	for {
@@ -244,7 +251,7 @@ func (r *relay) pipe(dst, src net.Conn) {
 			return
 		}
 		r.mu.Lock()
-		swallow := r.swallow
+		swallow := r.swallow || w.dead
 		r.mu.Unlock()
 		if swallow {
 			continue
@@ -260,10 +267,20 @@ func (r *relay) refuse() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.ln.Close()
-	for _, c := range r.conns {
-		c.Close()
+	for _, w := range r.conns {
+		w.in.Close()
+		w.out.Close()
 	}
 	r.conns = nil
+}
+
+// killSilently 는 지금 열린 연결만 응답 없이 만든다. 새 연결은 정상이다.
+func (r *relay) killSilently() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, w := range r.conns {
+		w.dead = true
+	}
 }
 
 // setSwallow 는 연결을 둔 채 오가는 바이트를 버린다.

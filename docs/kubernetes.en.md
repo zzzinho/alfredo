@@ -9,7 +9,7 @@
 - A node on the same network as your devices. The controller pod uses the node's network through `hostNetwork`
 - A namespace that allows `hostNetwork` pods. The commands below use `alfredo`
 - A CNI that enforces NetworkPolicy, such as Calico or Cilium. Other CNIs silently ignore `ingressFrom` below
-- A Secret named `alfredo-secret` with the password under the key `ALFREDO_PASSWORD`
+- A Secret named `alfredo-secret` with the password under the key `ALFREDO_PASSWORD`. Postgres needs [more keys](#create-the-two-secrets)
 - For HTTPS, a Gateway that supports the Gateway API and a DNS record for `host`. Use a Gateway that is not exposed to the internet
 
 ## Values
@@ -44,9 +44,14 @@ ingressFrom:
 | `nodeSelector` | No | The node to run both pods on. Set it if some nodes are on another network, or if your volumes are tied to one node |
 | `host`, `gateway` | No | The HTTPS host name for the web UI and the Gateway that handles it. Without `host`, the chart creates no HTTPRoute |
 | `publicUrl` | No | The address that external tools use from the internet. See [below](#expose-only-the-external-tool-api-to-the-internet) |
+| `replicas` | No | The number of apps. The default is 1. With files, only 0 and 1 are allowed, and the chart does not render with any other number |
+| `database.secretName` | No | The Secret with the Postgres connection. If it is empty, state is stored in files on the `alfredo-data` volume. See [below](#run-several-apps-on-postgres) |
+| `database.egressTo` | With Postgres | The pods or address of your Postgres, in the format of a NetworkPolicy `to` list |
+| `database.port` | No | The port that the Postgres pod listens on. The default is 5432 |
+| `database.dnsTo`, `database.hostAliases` | No | The cluster DNS that looks up the Postgres name, and names with IP addresses to use without DNS. The default of `dnsTo` is `k8s-app: kube-dns` in `kube-system` |
 | `storageClassName` | No | The cluster's default StorageClass is used if this is empty |
 
-`ingressFrom` usually selects the pods of your `gateway`. Their labels depend on the Gateway implementation, so check them with `kubectl get pods -A --show-labels`. Pods that are not on the list cannot connect to Alfredo, and Alfredo cannot open any outgoing connection.
+`ingressFrom` usually selects the pods of your `gateway`. Their labels depend on the Gateway implementation, so check them with `kubectl get pods -A --show-labels`. Pods that are not on the list cannot connect to Alfredo, and Alfredo cannot open any outgoing connection. With Postgres, it can connect only to Postgres and the cluster DNS.
 
 The web login persists over HTTPS only. If you leave `host` empty, put another HTTPS proxy in front.
 
@@ -77,6 +82,153 @@ To change the controller version, set `matterImage`. Back up first, because you 
 
 The address `http://<node IP>:18090` no longer exists. Change any tool that uses it to the HTTPS address. To roll back, apply the old chart again.
 
+## Run several apps on Postgres
+
+This optional setup stores Alfredo's state in Postgres instead of files. You can run two or more app pods, and a deployment stops an old app only after a new one is ready. All app pods run on the same node as the controller, so they all stop if that node goes down. The [design document](design/01-state-in-postgres.md) (Korean) explains the reasons.
+
+If you already run Alfredo with files, read [Move from files](#move-from-files) before you change any values.
+
+You need:
+
+- Kubernetes 1.30 or later
+- A Postgres server that the apps can connect to directly. Alfredo is tested with version 16. PgBouncer in transaction mode does not work, because it drops the notifications between apps
+- A Postgres server certificate that contains the host name you connect to, and the `ca.crt` of the CA that issued it. The app checks both the certificate and the name (`verify-full`)
+
+### Create the database and account
+
+1. Create a new folder and a password for the account. Run all the commands below in this folder.
+
+   ```bash
+   umask 077
+   mkdir alfredo-keys && cd alfredo-keys
+   openssl rand -hex 24 | tr -d '\n' > db-password
+   ```
+
+2. Connect with `psql` as an administrator and run these commands. When `\password` asks, enter the content of `db-password`.
+
+   ```sql
+   CREATE ROLE alfredo LOGIN CONNECTION LIMIT 24;
+   \password alfredo
+   CREATE DATABASE alfredo OWNER alfredo;
+   REVOKE ALL ON DATABASE alfredo FROM PUBLIC;
+   ```
+
+Set `CONNECTION LIMIT` to at least `number of apps × 12`. One app uses up to 6 connections, and old and new apps overlap during a deployment. The app creates its own tables when it starts.
+
+Anyone who can write to this database can bring back a deleted token, or change names so that a different device responds. Use a dedicated account, and treat write access like permission to control your devices.
+
+### Create the two Secrets
+
+| Secret | Key | Content |
+|---|---|---|
+| `alfredo-secret` | `ALFREDO_PASSWORD` | Password for the web UI |
+| | `ALFREDO_STORE_KEY` | The store key. Alfredo uses it so that Postgres never holds tokens, logins, or pairing codes in their original form |
+| | `signing-key.json` | The token signing key. Needed only with `publicUrl` |
+| `alfredo-postgres` (any name) | `ALFREDO_DATABASE_URL` | The connection address |
+| | `ca.crt` | The CA that verifies the Postgres certificate |
+
+1. Create the store key and the signing key. If the image is for a different platform than this computer, run `go run ./cmd/alfredo` in the repository folder instead of `docker run --rm "$image"`.
+
+   ```bash
+   image=<registry>/alfredo:<version>
+   docker run --rm "$image" keygen store | tr -d '\n' > store-key
+   docker run --rm "$image" keygen signing > signing-key.json
+   ```
+
+2. Add both keys to `alfredo-secret`, which already has `ALFREDO_PASSWORD`. Leave out the `signing-key.json` line if you do not use `publicUrl`.
+
+   ```bash
+   kubectl create secret generic alfredo-secret --dry-run=client -o yaml \
+     --from-file=signing-key.json \
+     --from-file=ALFREDO_STORE_KEY=store-key > keys.yaml
+   kubectl -n alfredo patch secret alfredo-secret --patch-file=keys.yaml
+   ```
+
+3. Copy the `ca.crt` of your Postgres into this folder and create the connection Secret. Replace `postgres.example.com:5432` with the address of your Postgres. Keep everything from `sslmode` on as it is.
+
+   ```bash
+   printf 'postgres://alfredo:%s@postgres.example.com:5432/alfredo?sslmode=verify-full&sslrootcert=/etc/alfredo/postgres/ca.crt' \
+     "$(cat db-password)" > database-url
+   kubectl -n alfredo create secret generic alfredo-postgres \
+     --from-file=ALFREDO_DATABASE_URL=database-url --from-file=ca.crt
+   ```
+
+4. Keep a copy of `store-key` in a safe place, such as a password manager, and delete the folder.
+
+The app does not start if a key it needs is missing. It reads the Secrets only when it starts, so run `kubectl -n alfredo rollout restart deploy/alfredo-app` after you change one.
+
+### Set the values and check
+
+1. Add these values to `my-values.yaml` and [apply the chart](#deploy-or-upgrade).
+
+   ```yaml
+   replicas: 2
+   database:
+     secretName: alfredo-postgres
+     egressTo:
+       - namespaceSelector:
+           matchLabels:
+             kubernetes.io/metadata.name: postgres
+         podSelector:
+           matchLabels:
+             app.kubernetes.io/name: postgres
+   ```
+
+   - `egressTo` uses the format of a NetworkPolicy `to` list. For a Postgres outside the cluster, use its address, such as `- ipBlock: {cidr: 192.0.2.10/32}`.
+   - Add `port` if the Postgres pod does not listen on 5432. This port can differ from the port of the Service.
+   - Change `dnsTo` if your cluster DNS is not `k8s-app: kube-dns` in `kube-system`. To keep DNS closed, set `dnsTo: []` and put the name and fixed IP address of your Postgres in `hostAliases`.
+2. Check that the deployment finishes. An app becomes `READY` after it connects to Postgres and the controller. It waits for the controller for 30 seconds at most.
+
+   ```bash
+   kubectl -n alfredo rollout status deploy/alfredo-app --timeout=2m
+   kubectl -n alfredo get pods -l app.kubernetes.io/name=alfredo-app
+   ```
+
+3. If it does not finish, find the reason in the log. The old apps keep running in the meantime.
+
+   ```bash
+   kubectl -n alfredo logs -l app.kubernetes.io/name=alfredo-app --tail=-1 --prefix | grep Postgres
+   ```
+
+4. Create a token in the web UI and [request the device list](integrations.md#세-가지-요청) several times. Then delete the token and check that every request gets 401.
+
+### Move from files
+
+There is no tool that moves the data for you. Your devices stay paired, because the pairing is stored in the controller. You enter the device names again and create new tokens. Alfredo is down once while you switch.
+
+> [!WARNING]
+> If you switch without scaling to 0 first, an old app that uses files and a new app that uses Postgres run at the same time, and their state diverges. Do not skip step 3.
+
+1. Apply the new version of the image and chart first, still with files. Then prepare the [database](#create-the-database-and-account) and the [Secrets](#create-the-two-secrets) as described above. If you already use `publicUrl`, copy your current signing key instead of running `keygen signing`. With the same key, the gateway needs no change. The `sleep 10` gives the temporary container time to start.
+
+   ```bash
+   pod=$(kubectl -n alfredo get pod -l app.kubernetes.io/name=alfredo-app -o name)
+   kubectl -n alfredo debug "$pod" --image=busybox --target=alfredo -c copy-key -- sleep 300
+   sleep 10
+   kubectl -n alfredo exec "$pod" -c copy-key -- cat /proc/1/root/data/signing-key.json > signing-key.json
+   ```
+
+2. In the web UI, write down the device names and revoke **every** token. Any token you leave works again if you go back to files.
+3. Set `replicas: 0` in `my-values.yaml`, apply the chart, and wait until every app has stopped.
+
+   ```bash
+   kubectl -n alfredo wait --for=delete pod -l app.kubernetes.io/name=alfredo-app --timeout=60s
+   ```
+
+4. Apply `database` and the number of apps from [Set the values and check](#set-the-values-and-check), and check that the deployment finishes.
+5. Log in to the web UI and enter the device names. Create tokens only after that. If a tool connects while the names are wrong, it can control the wrong device.
+6. Put a new token in each tool.
+
+### Go back to files
+
+The `alfredo-data` volume stays while you use Postgres. When you go back, the names are the ones from before the move, and you create new tokens.
+
+1. Apply `replicas: 0` and wait until every app has stopped, with the same command as above.
+2. Remove `database` from your values, set `replicas: 1`, and apply the chart.
+3. Check in the web UI that the names match the real devices.
+4. If you use `publicUrl`, check that the JWKS in the log matches the one on the gateway. The app uses the signing key on the volume again, not the one in the Secret, so they differ if you replaced the key in the meantime. If you replaced it because it leaked, [replace](#replace-the-signing-key) the key on the volume too.
+5. Create a new token for each tool.
+
 ## Expose only the external tool API to the internet
 
 This setup keeps the web UI and login on your private network and opens only the three paths of the external tool API. The gateway checks each token's signature first, so forged tokens never reach Alfredo. The chart only sets the public address. You create the gateway resources below yourself.
@@ -84,7 +236,7 @@ This setup keeps the web UI and login on your private network and opens only the
 > [!WARNING]
 > If you route the whole public host to Alfredo, the login page is on the internet too. Open only the three paths, with `Exact` matches, and do not put the public host in the chart's `host` value.
 
-1. Set `publicUrl: https://alfredo-api.example.com` in your values, add the public gateway's pods to `ingressFrom`, and apply the chart.
+1. Set `publicUrl: https://alfredo-api.example.com` in your values, add the public gateway's pods to `ingressFrom`, and apply the chart. With Postgres, first add [`signing-key.json`](#create-the-two-secrets) to `alfredo-secret`.
 2. Read the public key (JWKS) from the startup log. It is not a secret. Copy from `{"keys":` to the end of the line.
 
    ```bash
@@ -166,14 +318,25 @@ Open **설정** (Settings) in the web UI and press **폐기** (Revoke). Alfredo 
 
 ### Replace the signing key
 
-The private key is `signing-key.json` on the `alfredo-data` volume. If it leaks, forged tokens pass the gateway. Alfredo still rejects them, but you lose the first check, so replace the key.
+The private key is `signing-key.json`. It is on the `alfredo-data` volume if you use files, and in `alfredo-secret` if you use Postgres. If it leaks, forged tokens pass the gateway. Alfredo still rejects them, but you lose the first check, so replace the key.
 
-1. Delete the key file and restart. The image has no shell, so use a temporary container.
+1. Replace the key. **With files**, delete the key file and restart. The image has no shell, so use a temporary container.
 
    ```bash
    pod=$(kubectl -n alfredo get pod -l app.kubernetes.io/name=alfredo-app -o name)
    kubectl -n alfredo debug -it "$pod" --image=busybox --target=alfredo -- rm /proc/1/root/data/signing-key.json
    kubectl -n alfredo rollout restart deploy/alfredo-app
+   ```
+
+   **With Postgres**, put a new key in the Secret and restart. [Create the two Secrets](#create-the-two-secrets) explains `image` and its platform. Some apps still sign with the old key until the rollout finishes, so wait for it before the next step.
+
+   ```bash
+   docker run --rm "$image" keygen signing > signing-key.json
+   kubectl create secret generic alfredo-secret --dry-run=client -o yaml \
+     --from-file=signing-key.json > keys.yaml
+   kubectl -n alfredo patch secret alfredo-secret --patch-file=keys.yaml
+   kubectl -n alfredo rollout restart deploy/alfredo-app
+   kubectl -n alfredo rollout status deploy/alfredo-app
    ```
 
 2. Put the new JWKS from the log on the gateway. From then on, the public address rejects every token created earlier.
@@ -192,9 +355,17 @@ If the key has not leaked, you can avoid downtime. Keep both the old and the new
 
 - **Do not run two controllers on the same storage.** If you move the controller from another computer, stop it there first. The lock file in the storage does not stop a controller in another pod or on another computer. For the same reason, do not force-delete the controller pod (`kubectl delete --force`).
 
+### With Postgres
+
+- **If Postgres stops, control stops too.** Alfredo cannot check tokens or logins, so external tools and the web UI all [get 503](API.md#저장소에-물어볼-수-없을-때). Wall switches and the device makers' apps keep working. Alfredo reconnects by itself when Postgres is back.
+- **Restoring an old backup brings deleted tokens back.** Check the token list in the web UI after you restore a backup or fail over to an asynchronous replica. Back up Postgres separately from `alfredo-matter`.
+- **If you lose the store key, you have to create every token again.** With a new `ALFREDO_STORE_KEY`, all earlier tokens and logins stop working. Delete the old tokens that remain in the list and create new ones.
+- **Check the connection limit before you add apps.** The account needs at least `number of apps × 12`. Change it with a command such as `ALTER ROLE alfredo CONNECTION LIMIT 36;`.
+- **The `alfredo-data` volume stays.** Alfredo does not use it, but the chart keeps it so that you can [go back to files](#go-back-to-files).
+
 ## What the log shows
 
-Run `kubectl -n alfredo logs deploy/alfredo-app`. The cluster rotates and deletes these logs, so use a log collector if you want to keep them. Messages are in Korean.
+Run `kubectl -n alfredo logs deploy/alfredo-app`. Each app writes its own log, so with several apps use `kubectl -n alfredo logs -l app.kubernetes.io/name=alfredo-app --tail=-1 --prefix`. The cluster rotates and deletes these logs, so use a log collector if you want to keep them. Messages are in Korean.
 
 | Message | Meaning | When it is written |
 |---|---|---|
@@ -205,6 +376,8 @@ Run `kubectl -n alfredo logs deploy/alfredo-app`. The cluster rotates and delete
 | `웹 로그인 성공`, `웹 로그인 실패` | Web login succeeded or failed | Every success. Failures are counted like the row above |
 | `연결 토큰 만들기`, `연결 토큰 지우기` | A token was created or deleted | Every time |
 | `기기 등록 시작`, `기기 삭제` | Pairing started, or a device was removed | Every time |
+| `저장소 연결 실패` | Alfredo could not reach Postgres and answered 503 | The first failure at once, then one line with a count every minute for each path |
+| `Postgres 에 연결했습니다`, `Postgres 에 연결할 수 없습니다…` | Alfredo connected to Postgres, or could not. `reason` says why | Each time it connects, and each time the reason changes |
 
 - Tokens appear only by name (`token`) and ID (`token_id`). Token values, passwords, and pairing codes are never written.
 - In a grouped line, `repeated` is the number of requests since the previous line, `within` is the period, and the addresses are from the last request.

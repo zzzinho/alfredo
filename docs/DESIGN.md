@@ -54,7 +54,7 @@ Go 프로그램이 Matter 컨트롤러가 되는 방법 가운데 실제로 동�
 
 모든 외부 도구가 `/api/integrations/`의 같은 API 사용. 기능은 기기 목록, 조작, 상태 조회 셋. 도구별 전용 API 없음.
 
-iPhone 단축어도 이 API 호출. 서명된 단축어 파일을 웹 UI에서 내려받아 설치하고, 설치할 때 연결 정보(서버 주소와 토큰을 이은 한 줄) 하나만 입력([조사](research/03-ios-shortcuts.md)). 설치 방법은 [shortcuts.md](shortcuts.md) 참고.
+iPhone 단축어도 이 API 호출. 서명된 단축어 파일을 웹 UI에서 내려받아 설치하고, 설치할 때 연결 정보(서버 주소와 토큰을 이은 한 줄) 입력. 묻지 않고 실행하는 단축어는 기기 이름도 입력([조사](research/03-ios-shortcuts.md)). 설치 방법은 [shortcuts.md](shortcuts.md) 참고.
 
 iPhone에서 쓰는 다른 방법 가운데 제외한 것은 둘.
 

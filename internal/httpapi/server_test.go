@@ -77,6 +77,8 @@ func TestStaticFiles(t *testing.T) {
 	tests := []struct{ name, target, contentType, cacheControl string }{
 		{"첫 화면은 열 때마다 새로 확인한다", "/", "text/html; charset=utf-8", "no-cache"},
 		{"iPhone 단축어 파일은 내려받게 한다", "/alfredo.shortcut", "application/octet-stream", "no-cache"},
+		{"켜기 단축어 파일은 내려받게 한다", "/alfredo-on.shortcut", "application/octet-stream", "no-cache"},
+		{"끄기 단축어 파일은 내려받게 한다", "/alfredo-off.shortcut", "application/octet-stream", "no-cache"},
 		{"글꼴은 한 번만 받는다", "/font.woff2", "font/woff2", "public, max-age=31536000, immutable"},
 	}
 	for _, tt := range tests {

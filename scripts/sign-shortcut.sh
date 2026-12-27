@@ -69,8 +69,8 @@ power() { # 파일 동작 이름
 # 셋을 모두 검사한 뒤에 서명한다.
 cp "$root/shortcut/device.plist" "$work/alfredo.shortcut"
 check "$work/alfredo.shortcut" 1
-power "$work/alfredo-on.shortcut" on '기기 켜기'
-power "$work/alfredo-off.shortcut" off '기기 끄기'
+power "$work/alfredo-on.shortcut" on '불 켜줘'
+power "$work/alfredo-off.shortcut" off '불 꺼줘'
 
 names=(alfredo alfredo-on alfredo-off)
 for name in "${names[@]}"; do

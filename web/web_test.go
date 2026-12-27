@@ -11,8 +11,8 @@ import (
 func TestShortcutsAreSigned(t *testing.T) {
 	tests := []struct{ name, file string }{
 		{"기기 조작", "alfredo.shortcut"},
-		{"기기 켜기", "alfredo-on.shortcut"},
-		{"기기 끄기", "alfredo-off.shortcut"},
+		{"불 켜줘", "alfredo-on.shortcut"},
+		{"불 꺼줘", "alfredo-off.shortcut"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

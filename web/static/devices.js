@@ -1,8 +1,8 @@
 // 첫 화면. 조작할 수 있는 기기는 줄로, 상태만 있는 기기는 숫자와 말로 보여 준다.
 import { h, setIcon, setText, syncList } from './dom.js';
 import * as store from './store.js';
-import { byKindThenName, canSwitch, degrees, describe, isOpen, reading, summarize, switchAction } from './model.js';
-import { openSheet, paint, toggle } from './sheet.js';
+import { byKindThenName, canSwitch, degrees, describe, findAction, isOpen, reading, summarize, switchAction } from './model.js';
+import { brightnessGauge, openSheet, paint, toggle } from './sheet.js';
 
 function iconName(device, state) {
   if (!device.online) return 'offline';
@@ -11,16 +11,18 @@ function iconName(device, state) {
   return device.kind;
 }
 
-function controlRow({ id }) {
+function controlRow(device) {
+  const { id } = device;
   const mark = h('span', { class: 'mark' });
   const name = h('span', { class: 'name' });
   const status = h('span', { class: 'status' });
-  const knob = h('span', { class: 'switch', 'aria-hidden': 'true' });
   const target = h('span', { class: 'row-value', 'aria-hidden': 'true' });
-  const main = h('button', { type: 'button', class: 'row-main' }, mark, h('span', { class: 'words' }, name, status), target, knob);
+  const power = h('button', { type: 'button', class: 'row-switch', role: 'switch', onclick: () => toggle(id) },
+    h('span', { class: 'switch' }));
   const more = h('button', { type: 'button', class: 'row-more', onclick: () => openSheet(id) });
-  const el = h('li', { class: 'row' }, main, more);
-  main.addEventListener('click', () => (canSwitch(store.getDevice(id)) ? toggle(id) : openSheet(id)));
+  const dimming = findAction(device, 'set_brightness');
+  const gauge = dimming && brightnessGauge(id, dimming);
+  const el = h('li', { class: 'row' }, mark, h('div', { class: 'words' }, name, status), target, power, more, gauge?.el);
 
   return {
     el,
@@ -29,21 +31,19 @@ function controlRow({ id }) {
       const switchable = canSwitch(device);
       paint(el, device, state);
       el.classList.toggle('offline', !device.online);
-      el.classList.toggle('has-level', state.brightness != null);
       setIcon(mark, iconName(device, state));
       setText(name, device.name);
       setText(status, describe(device, state));
-      knob.hidden = !switchable;
       target.hidden = switchable || !device.online || state.heating_target == null;
       if (!target.hidden) setText(target, degrees(state.heating_target));
-      if (switchable) {
-        main.setAttribute('role', 'switch');
-        main.setAttribute('aria-checked', String(state.on === true));
-        main.disabled = !store.canOperate(device) || !switchAction(device, !state.on);
-      } else {
-        main.removeAttribute('role');
-        main.removeAttribute('aria-checked');
-        main.disabled = false;
+      power.hidden = !switchable;
+      power.setAttribute('aria-label', `${device.name} 전원`);
+      power.setAttribute('aria-checked', String(state.on === true));
+      power.disabled = !store.canOperate(device) || !switchAction(device, !state.on);
+      if (gauge) {
+        gauge.el.hidden = !device.online;
+        gauge.input.setAttribute('aria-label', `${device.name} 밝기`);
+        gauge.update(state, store.canOperate(device));
       }
       setIcon(more, 'adjust');
       more.setAttribute('aria-label', `${device.name} 조절과 설정`);

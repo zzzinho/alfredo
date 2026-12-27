@@ -154,21 +154,21 @@ main#view {
 .summary span { display: block; }
 .house { display: grid; gap: 28px; }
 .controls { margin: 0 -10px; display: grid; gap: 4px; }
-.row { position: relative; display: flex; align-items: stretch; min-height: 72px; }
+.row { position: relative; display: flex; flex-wrap: wrap; align-items: center; min-height: 72px; padding-left: 12px; }
 .row[data-power="off"]::after { content: ""; position: absolute; inset: auto 10px -2px; height: 2px; background: var(--line); }
 .row:last-child::after { display: none; }
-.row-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 8px 4px 8px 12px; text-align: start; }
 .mark { flex: none; }
-.words { flex: 1; min-width: 0; }
+.words { flex: 1; min-width: 0; padding: 8px 4px 8px 12px; }
 .words .name { display: block; }
 .status { display: block; color: var(--muted); }
-.row-more { flex: none; width: 52px; display: grid; place-items: center; }
+.row-switch { flex: none; min-width: 60px; min-height: 56px; display: grid; place-items: center; }
+.row-more { flex: none; width: 52px; height: 56px; display: grid; place-items: center; }
 .row-value { font-weight: 700; }
 .switch { flex: none; width: 48px; height: 28px; position: relative; --edge: var(--control); }
 .switch::after { content: ""; position: absolute; top: 6px; left: 6px; width: 16px; height: 16px; background: var(--control); }
 
-.row[data-power="lamp"] { --fill: var(--lamp); color: var(--lamp-ink); }
-.row[data-power="on"] { --fill: var(--power); color: var(--on-power); }
+.row[data-power="lamp"] { --fill: var(--lamp); --fill-row: var(--lamp); color: var(--lamp-ink); }
+.row[data-power="on"] { --fill: var(--power); --fill-row: var(--power); color: var(--on-power); }
 .row:not([data-power="off"]) .status { color: inherit; }
 .row[data-power="lamp"] .status { color: rgb(29 26 18 / .85); }
 .row:not([data-power="off"]) .switch { --fill: currentColor; --edge: currentColor; }
@@ -176,18 +176,21 @@ main#view {
 .row[data-power="on"] .switch::after { background: var(--power); }
 .row:not([data-power="off"]) :is(.icon-body, .icon-on) { visibility: visible; }
 .row:not([data-power="off"]) :focus-visible { outline-color: currentColor; outline-offset: -4px; }
-/* 밝기는 줄 아래의 눈금으로 보인다. 여섯 칸마다 도트 하나를 비운다 */
-.row.has-level[data-power="lamp"] :is(.row-main, .row-more) { padding-top: 8px; padding-bottom: 20px; }
-.row.has-level[data-power="lamp"]::after {
-  content: ""; position: absolute; inset: auto 12px 8px; height: 6px; display: block; pointer-events: none;
-  background: linear-gradient(currentColor 0 0) 0 0 / var(--cells, var(--level)) 100% no-repeat, rgb(29 26 18 / .2);
+/* 줄 아래의 밝기 눈금. 여섯 칸마다 도트 하나를 비운다. 손가락은 눈금 위아래의 빈 곳까지 잡는다 */
+.gauge { flex: 0 0 calc(100% - 12px); height: 44px; margin-top: -8px; display: grid; align-items: center; color: var(--control); cursor: pointer; touch-action: pan-y; }
+.gauge > *, .gauge::before { grid-area: 1 / 1; }
+.gauge::before {
+  content: ""; height: 12px;
+  background: linear-gradient(currentColor 0 0) 0 0 / var(--cells, var(--level)) 100% no-repeat, rgb(128 138 148 / .3);
   -webkit-mask: repeating-linear-gradient(to right, #000 0 12px, transparent 12px 14px);
   mask: repeating-linear-gradient(to right, #000 0 12px, transparent 12px 14px);
 }
 @supports (width: round(up, 1px, 1px)) {
-  .row { --cells: round(up, var(--level), 14px); }
+  .gauge { --cells: round(up, var(--level), 14px); }
 }
-.row-main:active { opacity: .75; }
+.row:not([data-power="off"]) .gauge { color: inherit; }
+.row[data-power="lamp"] .gauge::before { background-color: rgb(29 26 18 / .2); }
+.row-switch:active { opacity: .75; }
 .row.offline .mark, .row.offline .name, .cell.offline { color: var(--muted); }
 .row.offline .switch {
   background:
@@ -259,6 +262,12 @@ input[type="range"]::-moz-range-track { height: 32px; background: var(--box); ba
 input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 24px; height: 44px; margin-top: -6px; border: 4px solid #171d24; border-radius: 0; background: var(--thumb, #fff); box-shadow: 0 0 0 2px #fff; }
 input[type="range"]::-moz-range-thumb { width: 24px; height: 44px; border: 4px solid #171d24; border-radius: 0; background: var(--thumb, #fff); box-shadow: 0 0 0 2px #fff; }
 input[type="range"]:disabled { opacity: .4; cursor: default; }
+/* 눈금의 손잡이. 잡는 일은 .gauge 가 맡는다 */
+.gauge input[type="range"] { height: 44px; margin: 0; pointer-events: none; }
+.gauge input[type="range"]::-webkit-slider-runnable-track { height: 28px; background: none; }
+.gauge input[type="range"]::-moz-range-track { height: 28px; background: none; }
+.gauge input[type="range"]::-webkit-slider-thumb { width: 12px; height: 28px; margin: 0; border: 0; background: currentColor; box-shadow: 0 0 0 2px var(--fill-row, var(--bg)); }
+.gauge input[type="range"]::-moz-range-thumb { width: 12px; height: 28px; border: 0; background: currentColor; box-shadow: 0 0 0 2px var(--fill-row, var(--bg)); }
 .brightness input { --paint: linear-gradient(to right, var(--ink) var(--at), var(--field) var(--at)); }
 
 .stepper { width: round(down, 100%, 2px); display: flex; align-items: center; justify-content: space-between; margin-top: 10px; }
@@ -347,7 +356,7 @@ a.link { display: inline-flex; align-items: center; color: var(--ink); }
 }
 /* 390px 화면을 200%로 키우면 한 줄에 이름과 스위치가 같이 들어가지 않는다 */
 @media (max-width: 300px) {
-  .row-main, .control-head, .field-row, .copy, .code-head, .actions, .tokens li { flex-wrap: wrap; }
+  .control-head, .field-row, .copy, .code-head, .actions, .tokens li { flex-wrap: wrap; }
   .words, .field-row input, .copy input { flex: 1 0 100%; }
   .words { order: -1; }
   .readings { grid-template-columns: minmax(0, 1fr); }

@@ -31,8 +31,8 @@ function paintBands(input, colorAt) {
 
 const SEND_DELAY_MS = 150; // 키보드로 연달아 움직일 때 한 번만 보낸다
 
-// edit(value) 는 그 값으로 바꾸는 { command, patch } 를 준다.
-function slider({ id, field, label, min, max, step, read, text, empty = () => '모름', decorate, edit }) {
+// edit(value) 는 그 값으로 바꾸는 { command, patch } 를 준다. grip 은 손가락이 잡는 요소이고, 없으면 손잡이 자신이다.
+function slider({ id, field, label, min, max, step, read, text, empty = () => '모름', decorate, edit, grip }) {
   const output = h('output', {});
   const input = h('input', { type: 'range', min, max, step, 'aria-label': label });
   const el = h('div', { class: 'control' }, h('div', { class: 'control-head' }, h('span', {}, label), output), input);
@@ -48,7 +48,8 @@ function slider({ id, field, label, min, max, step, read, text, empty = () => '�
     if (e.type === 'pointercancel') store.dropDraft(id, field);
     else settle();
   };
-  input.addEventListener('pointerdown', (e) => {
+  (grip ?? input).addEventListener('pointerdown', (e) => {
+    if (!e.isPrimary) return;
     pointer = e.pointerId;
     document.addEventListener('pointerup', onPointerEnd, true);
     document.addEventListener('pointercancel', onPointerEnd, true);
@@ -61,6 +62,7 @@ function slider({ id, field, label, min, max, step, read, text, empty = () => '�
   input.addEventListener('change', settle);
   return {
     el,
+    input,
     update(state, enabled) {
       const value = read(state);
       input.disabled = !enabled;
@@ -75,11 +77,11 @@ function slider({ id, field, label, min, max, step, read, text, empty = () => '�
   };
 }
 
-function rangeSlider(id, spec, { label, field, minStep = 1, text, empty, className, patch, decorate }) {
+function rangeSlider(id, spec, { label, field, minStep = 1, text, empty, className, patch, decorate, grip }) {
   const min = spec.min ?? 0;
   const max = spec.max ?? 100;
   const control = slider({
-    id, field, label, min, max, step: Math.max(spec.step ?? 1, minStep), text, empty, decorate,
+    id, field, label, min, max, step: Math.max(spec.step ?? 1, minStep), text, empty, decorate, grip,
     read: (state) => state[field],
     edit: (value) => ({ command: { action: spec.name, value }, patch: patch(value) }),
   });
@@ -139,12 +141,50 @@ function heatingStepper(id, spec) {
   }];
 }
 
+const BRIGHTNESS = {
+  label: '밝기', field: 'brightness', className: 'brightness', text: (v) => `${v}%`,
+  patch: (brightness) => ({ brightness, on: true }), // 밝기를 정하면 켜진다
+};
+
+const DRAG_START_PX = 6; // 이보다 적게 움직이면 끌기가 아니라 누르기다
+const GAUGE_THUMB_PX = 12; // style.css 의 눈금 손잡이 폭
+
+// 첫 화면의 밝기 눈금. iOS 는 손잡이를 정확히 잡아야만 끌리므로, 눈금 어디를 잡아도 되게 직접 다룬다.
+// 세로로 밀면 브라우저가 스크롤로 보고 pointercancel 을 보내므로 밝기는 그대로다.
+export function brightnessGauge(id, spec) {
+  const el = h('div', { class: 'gauge' });
+  const [{ input, update }] = rangeSlider(id, spec, { ...BRIGHTNESS, grip: el });
+  el.append(input);
+  let press = null; // { pointer, x, dragging }
+  const moveTo = (x) => {
+    const box = input.getBoundingClientRect();
+    const at = clamp((x - box.left - GAUGE_THUMB_PX / 2) / (box.width - GAUGE_THUMB_PX), 0, 1);
+    const [min, max] = [Number(input.min), Number(input.max)];
+    input.value = min + at * (max - min);
+    input.dispatchEvent(new Event('input'));
+  };
+  el.addEventListener('pointerdown', (e) => {
+    if (input.disabled || !e.isPrimary || e.button !== 0) return;
+    press = { pointer: e.pointerId, x: e.clientX, dragging: false };
+    el.setPointerCapture(e.pointerId);
+  });
+  el.addEventListener('pointermove', (e) => {
+    if (press?.pointer !== e.pointerId || input.disabled) return;
+    press.dragging ||= Math.abs(e.clientX - press.x) >= DRAG_START_PX;
+    if (press.dragging) moveTo(e.clientX);
+  });
+  el.addEventListener('pointerup', (e) => {
+    if (press?.pointer !== e.pointerId) return;
+    if (!press.dragging && !input.disabled) moveTo(e.clientX);
+    press = null;
+  });
+  el.addEventListener('pointercancel', () => { press = null; });
+  return { el, input, update };
+}
+
 // 새 조작은 여기에 한 줄 더한다. 표에 없는 조작은 화면에 나오지 않는다.
 const CONTROLS = {
-  set_brightness: (id, spec) => rangeSlider(id, spec, {
-    label: '밝기', field: 'brightness', className: 'brightness', text: (v) => `${v}%`,
-    patch: (brightness) => ({ brightness, on: true }), // 밝기를 정하면 켜진다
-  }),
+  set_brightness: (id, spec) => rangeSlider(id, spec, BRIGHTNESS),
   set_color_temp: (id, spec) => rangeSlider(id, spec, {
     label: '색온도', field: 'color_temp', className: 'color-temp', minStep: 50,
     text: (v) => `${v < 3300 ? '따뜻한 빛' : v < 5000 ? '자연스러운 빛' : '차가운 빛'} ${v}K`,

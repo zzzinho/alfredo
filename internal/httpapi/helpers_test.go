@@ -127,10 +127,12 @@ func newHandlerWith(t *testing.T, h httpapi.Home, tokens httpapi.Tokens, session
 	handler, err := httpapi.New(httpapi.Config{
 		Home: h,
 		Static: fstest.MapFS{
-			"index.html":       {Data: []byte("<!doctype html><title>Alfredo</title>")},
-			"css/app.css":      {Data: []byte("body{}")},
-			"alfredo.shortcut": {Data: []byte("AEA1")},
-			"font.woff2":       {Data: []byte("wOF2")},
+			"index.html":           {Data: []byte("<!doctype html><title>Alfredo</title>")},
+			"css/app.css":          {Data: []byte("body{}")},
+			"alfredo.shortcut":     {Data: []byte("AEA1")},
+			"alfredo-on.shortcut":  {Data: []byte("AEA1")},
+			"alfredo-off.shortcut": {Data: []byte("AEA1")},
+			"font.woff2":           {Data: []byte("wOF2")},
 		},
 		Password: testPassword,
 		Tokens:   tokens,

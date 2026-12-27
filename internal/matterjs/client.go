@@ -184,6 +184,18 @@ func (c *Client) Remove(ctx context.Context, node uint64) error {
 	return err
 }
 
+func (c *Client) Node(ctx context.Context, node uint64) (home.Node, error) {
+	result, err := c.call(ctx, "get_node", map[string]any{"node_id": node})
+	if err != nil {
+		return home.Node{}, err
+	}
+	var n home.Node
+	if err := json.Unmarshal(result, &n); err != nil {
+		return home.Node{}, fmt.Errorf("get_node 결과 해석: %w", err)
+	}
+	return n, nil
+}
+
 func (c *Client) call(ctx context.Context, command string, args any) (json.RawMessage, error) {
 	s := c.session.Load()
 	if s == nil {

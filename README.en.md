@@ -136,12 +136,16 @@ These guides are in Korean:
 | `ALFREDO_PASSWORD` | none (required) | Password for the web UI |
 | `ALFREDO_ADDR` | `127.0.0.1:8090` | Listen address. Use `0.0.0.0:8090` to connect from other devices |
 | `ALFREDO_MATTER_URL` | `ws://127.0.0.1:5580/ws` | Matter controller address. Use `unix:///absolute/path.sock` with real devices |
-| `ALFREDO_DATA_DIR` | `data` | Folder for device names, token hashes, hashes of the pairing codes used, and the token signing key |
+| `ALFREDO_DATA_DIR` | `data` | Without Postgres, the folder for device names, token hashes, hashes of the pairing codes used, and the token signing key |
 | `ALFREDO_SECURE_COOKIE` | `false` | Set to `true` if you connect over HTTPS only |
 | `ALFREDO_PUBLIC_URL` | none | The address that external tools use from the internet, such as `https://alfredo-api.example.com`, without a port or path. It needs a [gateway setup](docs/kubernetes.en.md#expose-only-the-external-tool-api-to-the-internet) |
+| `ALFREDO_DATABASE_URL` | none | Address of the Postgres that stores the state. If it is empty, the state goes to `ALFREDO_DATA_DIR`. A Postgres on another computer needs `sslmode=verify-full` |
+| `ALFREDO_STORE_KEY` | none | Required with Postgres. The value that `alfredo keygen store` prints |
+| `ALFREDO_SIGNING_KEY_FILE` | none | Required with both Postgres and `ALFREDO_PUBLIC_URL`. Path of a file with the output of `alfredo keygen signing` |
 
 - With `0.0.0.0`, anyone on the same network can reach the login page. HTTP is not encrypted, so use it only on a home network you trust or inside a VPN.
-- You have to log in again after the server restarts. Tokens and device names are kept.
+- Tokens and device names are kept when the server restarts. Web logins are kept only with Postgres. Otherwise, you have to log in again.
+- You need Postgres only to run several apps. [Deploy to Kubernetes](docs/kubernetes.en.md#run-several-apps-on-postgres) explains how to set it up.
 
 ## Deploy to Kubernetes
 

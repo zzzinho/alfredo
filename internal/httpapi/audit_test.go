@@ -1,4 +1,4 @@
-package httpapi
+package httpapi_test
 
 import (
 	"bytes"
@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/zzzinho/alfredo/internal/home"
+	"github.com/zzzinho/alfredo/internal/httpapi"
 )
 
 // captureLogs 는 서버가 쓰는 기본 slog 형식 그대로, 시각만 빼고 모은다.
@@ -183,7 +184,7 @@ func TestLoginFloodStaysShortInLogs(t *testing.T) {
 		for range 10_000 {
 			do(h, "POST", "/api/login", `{"password":"guess"}`)
 		}
-		time.Sleep(failureEvery)
+		time.Sleep(httpapi.FailureEvery)
 		synctest.Wait()
 		lines := strings.Split(strings.TrimSuffix(logs.String(), "\n"), "\n")
 		slices.Sort(lines) // 같은 순간에 울리는 두 타이머의 순서는 정해져 있지 않다
@@ -213,7 +214,7 @@ func TestAuditLogCountsConcurrentRequests(t *testing.T) {
 		for range workers {
 			wg.Go(func() {
 				for range each {
-					time.Sleep(2 * workers * requestEvery) // 요청 제한에 걸리지 않게 쉰다
+					time.Sleep(2 * workers * httpapi.RequestEvery) // 요청 제한에 걸리지 않게 쉰다
 					do(h, "GET", "/api/integrations/devices", "", "Authorization: Bearer guess")
 					do(h, "GET", "/api/integrations/devices", "", auth)
 					do(h, "POST", "/api/integrations/command", `{"device":"1-1","action":"on"}`, auth)
@@ -221,7 +222,7 @@ func TestAuditLogCountsConcurrentRequests(t *testing.T) {
 			})
 		}
 		wg.Wait()
-		time.Sleep(readEvery)
+		time.Sleep(httpapi.ReadEvery)
 		synctest.Wait()
 
 		count := func(message string) int {

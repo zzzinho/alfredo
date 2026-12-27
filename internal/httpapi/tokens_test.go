@@ -1,4 +1,4 @@
-package httpapi
+package httpapi_test
 
 import (
 	"io"
@@ -7,6 +7,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/zzzinho/alfredo/internal/httpapi"
 )
 
 func TestTokenRequestLimit(t *testing.T) {
@@ -66,7 +68,7 @@ func TestLimitedCommandsReachNeitherDeviceNorCommandLog(t *testing.T) {
 		for range 1000 {
 			do(h, "POST", "/api/integrations/command", `{"device":"1-1","action":"on"}`, auth)
 		}
-		time.Sleep(failureEvery)
+		time.Sleep(httpapi.FailureEvery)
 		synctest.Wait()
 		if len(fake.executed) != 0 {
 			t.Errorf("기기가 명령 %d개를 받았다", len(fake.executed))

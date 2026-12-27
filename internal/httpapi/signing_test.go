@@ -1,9 +1,8 @@
-package httpapi
+package httpapi_test
 
 import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
-	"crypto/rand"
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
@@ -16,23 +15,37 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/zzzinho/alfredo/internal/filestore"
+	"github.com/zzzinho/alfredo/internal/httpapi"
 )
 
 const testPublicURL = "https://alfredo-api.example.com"
 
-func newPublicHandler(dir, publicURL string) (http.Handler, error) {
-	return New(Config{
-		Home:           newFakeHome(),
-		Password:       testPassword,
-		TokensPath:     filepath.Join(dir, "tokens.json"),
-		PublicURL:      publicURL,
-		SigningKeyPath: filepath.Join(dir, "signing-key.json"),
+// newPublicHandler 는 dir 의 파일로 서버를 시작한다.
+func newPublicHandler(t *testing.T, dir, publicURL string) (http.Handler, error) {
+	t.Helper()
+	tokens, err := filestore.OpenTokens(filepath.Join(dir, "tokens.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := filestore.OpenSigningKey(filepath.Join(dir, "signing-key.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return httpapi.New(httpapi.Config{
+		Home:       newFakeHome(),
+		Password:   testPassword,
+		Tokens:     tokens,
+		Sessions:   filestore.NewSessions(),
+		PublicURL:  publicURL,
+		SigningKey: key,
 	})
 }
 
 func startPublic(t *testing.T, dir string) http.Handler {
 	t.Helper()
-	h, err := newPublicHandler(dir, testPublicURL)
+	h, err := newPublicHandler(t, dir, testPublicURL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +74,7 @@ func TestPublicURL(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
-			h, err := newPublicHandler(dir, tt.url)
+			h, err := newPublicHandler(t, dir, tt.url)
 			if tt.want == "" {
 				if err == nil {
 					t.Fatal("서버가 만들어졌다")
@@ -87,8 +100,7 @@ func TestPublicURL(t *testing.T) {
 
 func TestWithoutPublicURLNothingChanges(t *testing.T) {
 	logs := captureLogs(t)
-	dir := t.TempDir()
-	h, err := newPublicHandler(dir, "")
+	h, err := newPublicHandler(t, t.TempDir(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,9 +109,6 @@ func TestWithoutPublicURLNothingChanges(t *testing.T) {
 	_, auth := issueToken(t, h, cookie)
 	if raw := strings.TrimPrefix(auth, "Authorization: Bearer "); !regexp.MustCompile(`^[\w-]{43}$`).MatchString(raw) {
 		t.Errorf("토큰 = %q, 32바이트 난수가 아니다", raw)
-	}
-	if _, err := os.Stat(filepath.Join(dir, "signing-key.json")); !os.IsNotExist(err) {
-		t.Errorf("서명 키 파일이 생겼다: %v", err)
 	}
 	if strings.Contains(logs.String(), "JWKS") {
 		t.Errorf("공개 키를 로그에 남겼다: %s", logs)
@@ -183,67 +192,12 @@ func TestSignedToken(t *testing.T) {
 	}
 }
 
-func TestSigningKeyFile(t *testing.T) {
-	encode := func(key any) string {
-		der, err := x509.MarshalPKCS8PrivateKey(key)
-		if err != nil {
-			t.Fatal(err)
-		}
-		b, _ := json.Marshal(map[string][]byte{"pkcs8": der})
-		return string(b)
-	}
-	p256, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	p384, _ := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
-	good := encode(p256)
-	tests := []struct {
-		name, content string
-		ok            bool
-	}{
-		{"저장된 키를 쓴다", good, true},
-		{"빈 파일은 거부한다", "", false},
-		{"반만 남은 파일은 거부한다", good[:len(good)/2], false},
-		{"키가 없는 JSON 은 거부한다", "{}", false},
-		{"base64 가 깨진 키는 거부한다", strings.Replace(good, `"pkcs8":"M`, `"pkcs8":"!`, 1), false},
-		{"다른 곡선의 키는 거부한다", encode(p384), false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			logs := captureLogs(t)
-			dir := t.TempDir()
-			path := filepath.Join(dir, "signing-key.json")
-			if err := os.WriteFile(path, []byte(tt.content), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			_, err := newPublicHandler(dir, testPublicURL)
-			if (err == nil) != tt.ok {
-				t.Fatalf("err = %v", err)
-			}
-			if after, _ := os.ReadFile(path); string(after) != tt.content {
-				t.Error("있던 파일을 덮어썼다")
-			}
-			if tt.ok {
-				return
-			}
-			if !strings.Contains(err.Error(), path) {
-				t.Errorf("err = %v, 어느 파일인지 알 수 없다", err)
-			}
-			var secret struct{ PKCS8 string }
-			json.Unmarshal([]byte(tt.content), &secret)
-			for _, s := range []string{secret.PKCS8, good[10 : len(good)/2]} {
-				if s != "" && strings.Contains(err.Error()+logs.String(), s) {
-					t.Errorf("오류나 로그에 키가 있다: %v", err)
-				}
-			}
-		})
-	}
-}
-
 func TestPublicTokenLifecycle(t *testing.T) {
 	const devices = "/api/integrations/devices"
 	logs := captureLogs(t)
 	dir := t.TempDir()
 
-	private, err := newPublicHandler(dir, "")
+	private, err := newPublicHandler(t, dir, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -290,7 +244,7 @@ func TestSigningSecretsStayPrivate(t *testing.T) {
 	created := w.Body.String()
 	var body struct{ ID, Token string }
 	decode(t, w.Body, &body)
-	auth := tokenHeader + ": " + body.Token
+	auth := httpapi.TokenHeader + ": " + body.Token
 	do(h, "POST", "/api/integrations/command", `{"device":"`+body.Token+`","action":"`+body.Token+`"}`, auth)
 	do(h, "GET", "/api/integrations/state?device="+body.Token, "", auth)
 	list := do(h, "GET", "/api/tokens", "", cookie).Body.String()
@@ -322,7 +276,7 @@ func TestSigningSecretsStayPrivate(t *testing.T) {
 			t.Errorf("개인 키(%s)가 로그나 응답에 있다", name)
 		}
 	}
-	if strings.Contains(logs.String()+list, body.Token) || strings.Contains(logs.String(), body.Token[:maxLogText]) {
+	if strings.Contains(logs.String()+list, body.Token) || strings.Contains(logs.String(), body.Token[:httpapi.MaxLogText]) {
 		t.Errorf("토큰 원문이 로그나 목록에 있다\n%s", logs)
 	}
 	if !strings.Contains(logs.String(), ` device=*** device_id="" action=*** `) {

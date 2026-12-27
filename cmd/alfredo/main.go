@@ -11,7 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
 
@@ -24,7 +24,13 @@ import (
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := run(ctx); err != nil {
+	var err error
+	if len(os.Args) > 1 {
+		err = command(os.Stdout, os.Args[1:])
+	} else {
+		err = run(ctx)
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "alfredo:", err)
 		os.Exit(1)
 	}
@@ -33,8 +39,7 @@ func main() {
 func run(ctx context.Context) error {
 	addr := cmp.Or(os.Getenv("ALFREDO_ADDR"), "127.0.0.1:8090")
 	matterURL := cmp.Or(os.Getenv("ALFREDO_MATTER_URL"), "ws://127.0.0.1:5580/ws")
-	dataDir := cmp.Or(os.Getenv("ALFREDO_DATA_DIR"), "data")
-	password := os.Getenv("ALFREDO_PASSWORD")
+	password, publicURL := os.Getenv("ALFREDO_PASSWORD"), os.Getenv("ALFREDO_PUBLIC_URL")
 	if password == "" {
 		return errors.New("ALFREDO_PASSWORD 에 웹 UI 비밀번호를 넣어 주세요")
 	}
@@ -43,19 +48,22 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	svc, err := home.NewService(ctrl, filepath.Join(dataDir, "labels.json"), filepath.Join(dataDir, "pairings.json"))
+	st, err := openStores(password, publicURL != "")
 	if err != nil {
 		return err
 	}
+	svc := home.NewService(ctrl, st.registry)
 	handler, err := httpapi.New(httpapi.Config{
 		Home:         svc,
 		Static:       web.Static(),
 		Password:     password,
-		TokensPath:   filepath.Join(dataDir, "tokens.json"),
+		Tokens:       st.tokens,
+		Sessions:     st.sessions,
+		StoreReady:   st.ready,
 		SecureCookie: os.Getenv("ALFREDO_SECURE_COOKIE") == "true",
 
-		PublicURL:      os.Getenv("ALFREDO_PUBLIC_URL"),
-		SigningKeyPath: filepath.Join(dataDir, "signing-key.json"),
+		PublicURL:  publicURL,
+		SigningKey: st.signingKey,
 	})
 	if err != nil {
 		return err
@@ -65,13 +73,20 @@ func run(ctx context.Context) error {
 		return err
 	}
 
+	// 요청이 모두 끝난 뒤에 저장소를 닫는다. defer 는 거꾸로 돈다.
+	storeCtx, closeStore := context.WithCancel(context.WithoutCancel(ctx))
+	var store sync.WaitGroup
+	defer store.Wait()
+	defer closeStore()
+	store.Go(func() { st.run(storeCtx) })
+
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	srv := newServer(ctx, handler)
 	done := make(chan error, 2)
 	go func() { done <- svc.Run(ctx) }()
 	go func() { done <- srv.Serve(ln) }()
-	slog.Info("Alfredo 를 시작했습니다", "url", "http://"+ln.Addr().String(), "matter", matterURL)
+	slog.Info("Alfredo 를 시작했습니다", "url", "http://"+ln.Addr().String(), "matter", matterURL, "store", st.kind)
 
 	first := <-done
 	cancel()

@@ -20,6 +20,8 @@ type Controller interface {
 	// Commission 은 같은 네트워크에서 코드의 기기를 찾아 등록한다. 실패는 *CommissionError 다.
 	Commission(ctx context.Context, code string) (Node, error)
 	Remove(ctx context.Context, node uint64) error
+	// Node 는 노드를 컨트롤러에 묻는다. fabric 에 없으면 ErrNotFound 다. 꺼진 노드도 있는 것이다.
+	Node(ctx context.Context, node uint64) (Node, error)
 }
 
 // ControllerInfo 는 접속할 때 컨트롤러가 알려 주는 자기 정보다.

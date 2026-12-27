@@ -1,4 +1,4 @@
-package httpapi
+package httpapi_test
 
 import (
 	"context"
@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/zzzinho/alfredo/internal/home"
+	"github.com/zzzinho/alfredo/internal/httpapi"
 )
 
 func TestHomeErrors(t *testing.T) {
@@ -213,7 +214,7 @@ func TestSlowBodyIsCutOff(t *testing.T) {
 					t.Errorf("응답 %.60q, want %q", reply, want)
 				}
 				// 핸들러가 읽는 시간에, 응답 뒤 남은 본문을 버리는 시간이 이어질 수 있다.
-				if took := time.Since(start); took > 2*bodyTimeout+time.Second {
+				if took := time.Since(start); took > 2*httpapi.BodyTimeout+time.Second {
 					t.Errorf("연결을 %v 동안 붙잡았다", took)
 				}
 			})

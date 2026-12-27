@@ -3,7 +3,6 @@ package home_test
 import (
 	"errors"
 	"math"
-	"path/filepath"
 	"testing"
 
 	"github.com/zzzinho/alfredo/internal/home"
@@ -58,7 +57,7 @@ func TestBrightnessSurvivesRoundTrip(t *testing.T) {
 		var payload struct{ Level int }
 		mustUnmarshal(t, ctrl.sent[0].Payload, &payload)
 		ctrl.handler.AttributeChanged(light, "1/8/0", []byte(toJSON(t, payload.Level)))
-		if d, _ := s.Find("1-1"); *d.State.Brightness != percent {
+		if d, _ := s.Find(t.Context(), "1-1"); *d.State.Brightness != percent {
 			t.Fatalf("%d%% 로 바꾸니 %d%% 로 보인다", percent, *d.State.Brightness)
 		}
 	}
@@ -112,7 +111,7 @@ func TestExecuteNeedsController(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			s, ctrl := newService(t, filepath.Join(t.TempDir(), "labels.json"))
+			s, ctrl := newService(t, t.TempDir())
 			tt.setup(ctrl.handler)
 			err := s.Execute(t.Context(), "5-1", home.Command{Action: home.ActionOn})
 			if !errors.Is(err, home.ErrControllerDown) || len(ctrl.sent) != 0 {

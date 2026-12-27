@@ -1,4 +1,6 @@
 {{- if not .Values.ingressFrom }}{{ fail "ingressFrom must be set: list the NetworkPolicy peers (your gateway pods) allowed to reach Alfredo" }}{{ end }}
+{{- $db := .Values.database }}
+{{- if and $db.secretName (not $db.egressTo) }}{{ fail "database.egressTo must be set when database.secretName is set: list the NetworkPolicy peers of your Postgres" }}{{ end }}
 # 앱 파드만 고른다. 컨트롤러는 hostNetwork 라 NetworkPolicy 가 적용되지 않는다
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -10,7 +12,11 @@ spec:
   podSelector:
     matchLabels:
       app.kubernetes.io/name: alfredo-app
+  {{- if $db.secretName }}
+  # 나가는 연결은 아래 egress 뿐이다. 컨트롤러와는 소켓으로만 이야기한다
+  {{- else }}
   # egress 규칙이 없어 나가는 연결은 DNS 까지 모두 막힌다. 컨트롤러와는 소켓으로만 이야기한다
+  {{- end }}
   policyTypes: ["Ingress", "Egress"]
   # kubelet 의 probe 는 여기 없어도 된다. 파드가 있는 노드에서 오는 연결은 막지 않는다
   ingress:
@@ -19,3 +25,20 @@ spec:
       ports:
         - port: 8090
           protocol: TCP
+  {{- if $db.secretName }}
+  egress:
+    - to:
+        {{- toYaml $db.egressTo | nindent 8 }}
+      ports:
+        - port: {{ required "database.port must be set" $db.port }}
+          protocol: TCP
+    {{- with $db.dnsTo }}
+    - to:
+        {{- toYaml . | nindent 8 }}
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+    {{- end }}
+  {{- end }}

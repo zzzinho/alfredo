@@ -64,7 +64,7 @@ type repeatLog struct {
 
 type repeated struct {
 	count int   // 마지막으로 남긴 뒤의 횟수
-	last  []any // 마지막 요청이 온 곳
+	last  []any // 마지막 요청의 detail
 }
 
 func newRepeatLog(level slog.Level, message string, every time.Duration) *repeatLog {
@@ -72,16 +72,21 @@ func newRepeatLog(level slog.Level, message string, every time.Duration) *repeat
 }
 
 func (l *repeatLog) add(r *http.Request, attrs ...any) {
+	l.addDetail(from(r), attrs...)
+}
+
+// addDetail 의 detail 은 매번 달라도 되는 값이다. 묶는 기준에 넣지 않고, 묶음마다 처음과 마지막 것만 남긴다.
+func (l *repeatLog) addDetail(detail []any, attrs ...any) {
 	key := fmt.Sprintf("%#v", attrs)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if e, ok := l.seen[key]; ok {
 		e.count++
-		e.last = from(r)
+		e.last = detail
 		return
 	}
 	l.seen[key] = &repeated{}
-	slog.Log(context.Background(), l.level, l.message, append(attrs, from(r)...)...)
+	slog.Log(context.Background(), l.level, l.message, append(attrs, detail...)...)
 	time.AfterFunc(l.every, func() { l.flush(key, attrs) })
 }
 
@@ -101,13 +106,13 @@ func (l *repeatLog) flush(key string, attrs []any) {
 
 type tokenKey struct{}
 
-func withToken(r *http.Request, t tokenInfo) *http.Request {
+func withToken(r *http.Request, t Token) *http.Request {
 	return r.WithContext(context.WithValue(r.Context(), tokenKey{}, t))
 }
 
 // requestTokenInfo 는 tokenOnly 경로에서만 부른다.
-func requestTokenInfo(r *http.Request) tokenInfo {
-	return r.Context().Value(tokenKey{}).(tokenInfo)
+func requestTokenInfo(r *http.Request) Token {
+	return r.Context().Value(tokenKey{}).(Token)
 }
 
 func tokenAttrs(r *http.Request) []any {

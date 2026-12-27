@@ -25,11 +25,10 @@ func (s *Service) prepare(id DeviceID, cmd Command) (request, error) {
 	if !s.status.Connected {
 		return nil, ErrControllerDown
 	}
-	i := slices.IndexFunc(s.devices, func(d Device) bool { return d.ID == id })
-	if i < 0 {
-		return nil, ErrNotFound
+	d, err := s.device(id)
+	if err != nil {
+		return nil, err
 	}
-	d := s.devices[i]
 	// 꺼진 기기에 보낸 명령은 컨트롤러에 남았다가 기기가 돌아오면 실행된다.
 	if !d.Online {
 		return nil, ErrOffline
